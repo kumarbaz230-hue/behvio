@@ -151,9 +151,7 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
   const [selectedRegion, setSelectedRegion] = useState<string>(
     () => pageCache.networkStatus?.activeRouteRegionId || 'fr-par'
   );
-  const [useBackbone, setUseBackbone] = useState<boolean>(
-    () => Boolean(pageCache.networkStatus?.warpConnected)
-  );
+  const [useBackbone, setUseBackbone] = useState<boolean>(true);
   const [optimizingRoute, setOptimizingRoute] = useState<boolean>(false);
   const [routeResult, setRouteResult] = useState<RouteOptimizeResult | null>(null);
 
@@ -392,20 +390,20 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
               <div className="text-xs font-bold text-white flex items-center gap-1.5">
                 <Globe2 className="w-3.5 h-3.5 text-violet-400" />
                 {tx(lang, {
-                  tr: 'Derin Fiber Omurga Tüneli (300–400 ms Bozuk Rotalar İçin)',
-                  en: 'Deep Fiber Backbone Tunnel (For Broken 300–400 ms ISP Routes)',
-                  de: 'Glasfaser-Backbone-Tunnel (Für fehlerhafte 300–400 ms Routen)',
-                  es: 'Túnel Troncal de Fibra (Para rutas rotas de 300–400 ms)',
-                  ru: 'Магистральный туннель (При пинге 300–400 мс из-за маршрута)',
+                  tr: 'Behvio NIC Donanım Gecikme Kilidi (EEE / Interrupt Mod. / RSC Kapalı)',
+                  en: 'Behvio NIC Hardware Latency Lock (Disable EEE / Interrupt Mod / RSC)',
+                  de: 'Behvio NIC-Hardware-Latenzsperre (EEE / Interrupt Mod / RSC Aus)',
+                  es: 'Bloqueo de Latencia NIC Behvio (Desactivar EEE / RSC / Interrupción)',
+                  ru: 'Аппаратная оптимизация NIC Behvio (Откл. EEE / RSC / прерывания)',
                 })}
               </div>
               <div className="text-[11px] text-slate-400">
                 {tx(lang, {
-                  tr: 'ISS yurtdışı çıkışı bozuksa trafiği doğrudan özel Anycast omurgasına alır.',
-                  en: 'Routes traffic onto a private Anycast fiber backbone if ISP international peering is congested.',
-                  de: 'Leitet den Datenverkehr bei überlastetem ISP-Peering über ein Anycast-Glasfasernetz.',
-                  es: 'Enruta el tráfico por fibra Anycast directa si el proveedor tiene congestión internacional.',
-                  ru: 'Перенаправляет трафик через прямую магистраль Anycast при плохом маршруте провайдера.',
+                  tr: 'Harici program açmadan tamamen Behvio içinde ağ kartı enerji tasarrufunu ve paket bekletmeyi kapatır.',
+                  en: 'Runs 100% natively inside Behvio with zero third-party popups — disables NIC power saving & packet coalescing.',
+                  de: 'Läuft 100 % nativ in Behvio ohne externe Programme — deaktiviert Stromsparmodus und Paketpufferung.',
+                  es: 'Se ejecuta 100 % dentro de Behvio sin programas externos — elimina el ahorro de energía y buffer de red.',
+                  ru: 'Работает полностью внутри Behvio без сторонних окон — отключает энергосбережение и задержку пакетов NIC.',
                 })}
               </div>
             </div>

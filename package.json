@@ -1,6 +1,6 @@
 {
   "name": "behvio",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Behvio — PC Gaming Performance, Patch Hub, Upscaler & Network Studio",
   "main": "dist-electron/main.js",
   "scripts": {
