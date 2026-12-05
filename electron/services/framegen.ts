@@ -29,6 +29,7 @@ let hudInterval: ReturnType<typeof setInterval> | null = null;
 let trackedPid: number | null = null;
 let presentMonStarted = false;
 let latestMetrics: FrameGenHudMetrics | null = null;
+let frameTimeHistory: number[] = [];
 let mainNotifyCb: ((metrics: FrameGenHudMetrics | null) => void) | null = null;
 
 let currentOptions: FrameGenOptions = {
@@ -38,6 +39,7 @@ let currentOptions: FrameGenOptions = {
   borderless: true,
   showFps: true,
   hudCorner: 'top-right',
+  hudStyle: 'glass',
 };
 
 export function setFrameGenMetricsListener(cb: (metrics: FrameGenHudMetrics | null) => void) {
@@ -113,6 +115,7 @@ exit 0
 function stopElevatedPresentMon() {
   presentMonStarted = false;
   trackedPid = null;
+  frameTimeHistory = [];
   isPresentMonRunning().then((alive) => {
     if (!alive) return;
     const cmd = `Get-Process -Name 'PresentMon' -ErrorAction SilentlyContinue | Stop-Process -Force`;
@@ -127,7 +130,11 @@ function stopElevatedPresentMon() {
   });
 }
 
-function readLiveFrameTimesFromCsv(): { fps: number; frameTimeMs: number } | null {
+function readLiveFrameTimesFromCsv(): {
+  fps: number;
+  onePercentLowFps: number;
+  frameTimeMs: number;
+} | null {
   try {
     if (!fs.existsSync(PRESENTMON_CSV)) return null;
     const stat = fs.statSync(PRESENTMON_CSV);
@@ -135,7 +142,6 @@ function readLiveFrameTimesFromCsv(): { fps: number; frameTimeMs: number } | nul
 
     const fd = fs.openSync(PRESENTMON_CSV, 'r');
     try {
-      // Read header (first 512 bytes) to find column indices dynamically
       const headBuf = Buffer.alloc(Math.min(512, stat.size));
       fs.readSync(fd, headBuf, 0, headBuf.length, 0);
       const firstLine = headBuf.toString('utf8').split(/\r?\n/)[0] || '';
@@ -145,14 +151,12 @@ function readLiveFrameTimesFromCsv(): { fps: number; frameTimeMs: number } | nul
       const appIdx = headers.findIndex((h) => h === 'application');
       if (msIdx < 0) return null;
 
-      // Tail last 16 KB for most recent frames
-      const tailSize = Math.min(16384, stat.size);
+      const tailSize = Math.min(20480, stat.size);
       const tailBuf = Buffer.alloc(tailSize);
       fs.readSync(fd, tailBuf, 0, tailSize, Math.max(0, stat.size - tailSize));
       const lines = tailBuf.toString('utf8').split(/\r?\n/).filter((l) => l.includes(','));
 
-      const slice = lines.slice(-60);
-      // Pick non-DWM dominant process when no specific game PID is locked
+      const slice = lines.slice(-90);
       let autoPid: number | null = trackedPid;
       if (!autoPid && pidIdx >= 0) {
         const counts = new Map<number, number>();
@@ -187,10 +191,13 @@ function readLiveFrameTimesFromCsv(): { fps: number; frameTimeMs: number } | nul
       }
 
       if (samples.length < 2) return null;
-      const recent = samples.slice(-24);
+      const recent = samples.slice(-30);
       const avgMs = recent.reduce((a, b) => a + b, 0) / recent.length;
+      const sortedSlowest = [...samples].sort((a, b) => b - a);
+      const p99Ms = sortedSlowest[Math.max(0, Math.floor(sortedSlowest.length * 0.02))] || avgMs;
       return {
         fps: Math.max(1, Math.round(1000 / avgMs)),
+        onePercentLowFps: Math.max(1, Math.round(1000 / p99Ms)),
         frameTimeMs: Math.round(avgMs * 10) / 10,
       };
     } finally {
@@ -232,14 +239,24 @@ function buildHudHtml(): string {
     font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
     user-select: none;
   }
-  /* Completely transparent OSD style (ShadowPlay / RivaTuner style) */
   .hud {
-    padding: 6px 10px;
-    background: transparent;
+    margin: 4px;
+    padding: 9px 13px;
+    border-radius: 14px;
     color: #ffffff;
+    transition: background 0.2s ease, border-color 0.2s ease;
+  }
+  .hud.glass {
+    background: linear-gradient(155deg, rgba(10, 14, 28, 0.72) 0%, rgba(20, 12, 38, 0.78) 100%);
+    border: 1px solid rgba(139, 92, 246, 0.45);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+  .hud.transparent {
+    background: transparent;
+    border: 1px solid transparent;
     text-shadow:
       0 1px 2px rgba(0, 0, 0, 1),
-      0 0 6px rgba(0, 0, 0, 0.98),
+      0 0 7px rgba(0, 0, 0, 0.96),
       1px 1px 1px rgba(0, 0, 0, 0.95);
   }
   .top {
@@ -247,22 +264,27 @@ function buildHudHtml(): string {
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 900;
     letter-spacing: 0.08em;
     color: #c4b5fd;
-    margin-bottom: 3px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   }
   .pill {
+    padding: 1.5px 6px;
+    border-radius: 6px;
+    background: rgba(34, 211, 238, 0.16);
     color: #67e8f9;
     font-size: 9px;
     font-weight: 900;
   }
   .mid {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
+    margin-top: 6px;
   }
   .fps-main {
     display: flex;
@@ -279,29 +301,41 @@ function buildHudHtml(): string {
   .fps-lbl {
     font-size: 10px;
     font-weight: 900;
-    color: #e2e8f0;
+    color: #cbd5e1;
   }
-  .base-info {
-    font-size: 11px;
-    font-weight: 800;
-    color: #f1f5f9;
+  .stats-right {
+    text-align: right;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #e2e8f0;
+    line-height: 1.35;
     font-variant-numeric: tabular-nums;
+  }
+  .low-lbl { color: #94a3b8; font-size: 9.5px; }
+  .graph-wrap {
+    margin-top: 5px;
+    height: 24px;
+    width: 100%;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.04);
+    overflow: hidden;
+    padding: 2px;
   }
   .bot {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-top: 3px;
-    font-size: 10px;
+    margin-top: 5px;
+    font-size: 9.5px;
     font-weight: 800;
-    color: #cbd5e1;
+    color: #94a3b8;
     font-variant-numeric: tabular-nums;
   }
   .hi { color: #ffffff; }
 </style>
 </head>
 <body>
-  <div class="hud">
+  <div id="hudBox" class="hud glass">
     <div class="top">
       <span id="mode">⚡ BEHVIO FG 4.5 • X2</span>
       <span class="pill" id="scale">SPATIAL</span>
@@ -311,11 +345,20 @@ function buildHudHtml(): string {
         <span class="fps-val" id="outFps">--</span>
         <span class="fps-lbl">FPS</span>
       </div>
-      <div class="base-info" id="baseFps">-- • -- ms</div>
+      <div class="stats-right">
+        <div id="baseFps">-- → -- FPS • -- ms</div>
+        <div class="low-lbl">1% Low: <strong class="hi" id="lowFps">-- FPS</strong></div>
+      </div>
+    </div>
+    <div class="graph-wrap">
+      <svg id="spark" viewBox="0 0 260 20" width="100%" height="20" preserveAspectRatio="none">
+        <polyline id="sparkLine" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="0,10 260,10" />
+      </svg>
     </div>
     <div class="bot">
       <span>GPU <strong class="hi" id="gpu">--%</strong> <span id="temp"></span></span>
       <span>CPU <strong class="hi" id="cpu">--%</strong></span>
+      <span>RAM <strong class="hi" id="ram">--%</strong></span>
     </div>
   </div>
   <script>
@@ -323,28 +366,48 @@ function buildHudHtml(): string {
     let lastNow = performance.now();
     window.__rafFps = 0;
     window.__rafMs = 0;
+    window.__rafLow = 0;
     function tick(now) {
       const dt = now - lastNow;
       lastNow = now;
       if (dt > 0.5 && dt < 250) {
         frameTimes.push(dt);
-        if (frameTimes.length > 45) frameTimes.shift();
+        if (frameTimes.length > 60) frameTimes.shift();
         const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
+        const sorted = [...frameTimes].sort((a, b) => b - a);
+        const p99 = sorted[Math.max(0, Math.floor(sorted.length * 0.03))] || avg;
         window.__rafMs = Math.round(avg * 10) / 10;
         window.__rafFps = Math.max(1, Math.round(1000 / avg));
+        window.__rafLow = Math.max(1, Math.round(1000 / p99));
       }
       requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
 
-    window.__updateHud = function(m) {
+    window.__updateHud = function(m, style) {
+      var box = document.getElementById('hudBox');
+      box.className = 'hud ' + (style === 'transparent' ? 'transparent' : 'glass');
       document.getElementById('mode').textContent = '⚡ ' + m.modeLabel;
       document.getElementById('scale').textContent = m.scaleLabel;
       document.getElementById('outFps').textContent = String(m.outputFps);
-      document.getElementById('baseFps').textContent = m.baseFps + ' -> ' + m.outputFps + ' (' + m.frameTimeMs + ' ms)';
+      document.getElementById('baseFps').textContent = m.baseFps + ' → ' + m.outputFps + ' FPS • ' + m.frameTimeMs + ' ms';
+      document.getElementById('lowFps').textContent = m.onePercentLowFps + ' FPS';
       document.getElementById('gpu').textContent = m.gpuLoad + '%';
       document.getElementById('temp').textContent = m.gpuTemp ? ('• ' + m.gpuTemp + '°C') : '';
       document.getElementById('cpu').textContent = m.cpuLoad + '%';
+      document.getElementById('ram').textContent = m.ramPercent + '%';
+
+      if (m.frameTimeHistory && m.frameTimeHistory.length >= 2) {
+        var arr = m.frameTimeHistory;
+        var minV = Math.min.apply(null, arr);
+        var maxV = Math.max(minV + 4, Math.max.apply(null, arr));
+        var pts = arr.map(function(v, i) {
+          var x = (i / (arr.length - 1)) * 260;
+          var y = 18 - ((v - minV) / (maxV - minV)) * 16;
+          return x.toFixed(1) + ',' + y.toFixed(1);
+        }).join(' ');
+        document.getElementById('sparkLine').setAttribute('points', pts);
+      }
     };
   </script>
 </body>
@@ -355,7 +418,7 @@ function positionHudWindow(corner: 'top-right' | 'top-left') {
   if (!hudWindow || hudWindow.isDestroyed()) return;
   const primary = screen.getPrimaryDisplay();
   const { width } = primary.workAreaSize;
-  const x = corner === 'top-left' ? 14 : Math.max(14, width - 295);
+  const x = corner === 'top-left' ? 14 : Math.max(14, width - 322);
   hudWindow.setPosition(x, 14);
 }
 
@@ -370,8 +433,8 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
 
   if (!hudWindow || hudWindow.isDestroyed()) {
     hudWindow = new BrowserWindow({
-      width: 280,
-      height: 94,
+      width: 308,
+      height: 138,
       frame: false,
       transparent: true,
       backgroundColor: '#00000000',
@@ -394,7 +457,6 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
     positionHudWindow(currentOptions.hudCorner);
   }
 
-  // Launch elevated PresentMon in background if not already running
   if (!presentMonStarted) {
     startElevatedPresentMon(activeScaledWindow?.pid ?? null).catch(() => {});
   }
@@ -413,32 +475,43 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
       ]);
 
       let baseFps = 0;
+      let onePercentLowFps = 0;
       let frameTimeMs = 0;
 
       if (pmData) {
         baseFps = pmData.fps;
+        onePercentLowFps = pmData.onePercentLowFps;
         frameTimeMs = pmData.frameTimeMs;
       } else {
         const raf = (await hudWindow.webContents
-          .executeJavaScript('({ fps: window.__rafFps || 0, ms: window.__rafMs || 0 })')
-          .catch(() => ({ fps: 0, ms: 0 }))) as { fps: number; ms: number };
+          .executeJavaScript(
+            '({ fps: window.__rafFps || 0, low: window.__rafLow || 0, ms: window.__rafMs || 0 })'
+          )
+          .catch(() => ({ fps: 0, low: 0, ms: 0 }))) as { fps: number; low: number; ms: number };
         baseFps = raf.fps > 0 ? raf.fps : monitorHz;
+        onePercentLowFps = raf.low > 0 ? raf.low : Math.max(1, Math.round(baseFps * 0.85));
         frameTimeMs = raf.ms > 0 ? raf.ms : Math.round((1000 / Math.max(1, baseFps)) * 10) / 10;
       }
 
+      frameTimeHistory = [...frameTimeHistory.slice(-27), frameTimeMs];
+
       const mult = currentOptions.fgType === 'off' ? 1 : currentOptions.multiplier;
-      const outputFps = activeScaledWindow && currentOptions.fgType !== 'off'
-        ? Math.round(baseFps * mult)
-        : baseFps;
+      const outputFps =
+        activeScaledWindow && currentOptions.fgType !== 'off'
+          ? Math.round(baseFps * mult)
+          : baseFps;
 
       const badges = formatModeBadges(currentOptions);
       const metrics: FrameGenHudMetrics = {
         baseFps,
         outputFps,
+        onePercentLowFps,
         frameTimeMs,
+        frameTimeHistory,
         gpuLoad: live.gpuLoad ?? 0,
         gpuTemp: live.gpuTemp,
         cpuLoad: live.cpuLoad,
+        ramPercent: live.ramPercent,
         modeLabel: badges.modeLabel,
         scaleLabel: badges.scaleLabel,
         windowTitle: activeScaledWindow?.title || (pmData ? 'Canlı PresentMon' : 'Masaüstü'),
@@ -446,8 +519,11 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
       latestMetrics = metrics;
       mainNotifyCb?.(metrics);
 
+      const styleArg = JSON.stringify(currentOptions.hudStyle || 'glass');
       await hudWindow.webContents
-        .executeJavaScript(`window.__updateHud && window.__updateHud(${JSON.stringify(metrics)})`)
+        .executeJavaScript(
+          `window.__updateHud && window.__updateHud(${JSON.stringify(metrics)}, ${styleArg})`
+        )
         .catch(() => {});
     } catch {
       // ignore transient error

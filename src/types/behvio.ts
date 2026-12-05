@@ -220,15 +220,19 @@ export interface FrameGenOptions {
   borderless: boolean;
   showFps: boolean;
   hudCorner: 'top-right' | 'top-left';
+  hudStyle?: 'glass' | 'transparent';
 }
 
 export interface FrameGenHudMetrics {
   baseFps: number;
   outputFps: number;
+  onePercentLowFps: number;
   frameTimeMs: number;
+  frameTimeHistory: number[];
   gpuLoad: number;
   gpuTemp: number | null;
   cpuLoad: number;
+  ramPercent: number;
   modeLabel: string;
   scaleLabel: string;
   windowTitle: string;

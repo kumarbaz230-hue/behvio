@@ -66,6 +66,7 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
   const [lowLatency, setLowLatency] = useState(true);
   const [showFps, setShowFps] = useState(true);
   const [hudCorner, setHudCorner] = useState<'top-right' | 'top-left'>('top-right');
+  const [hudStyle, setHudStyle] = useState<'glass' | 'transparent'>('glass');
   const [delaySec, setDelaySec] = useState<3 | 5>(5);
 
   const currentOptions = useCallback(
@@ -76,8 +77,9 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
       borderless,
       showFps,
       hudCorner,
+      hudStyle,
     }),
-    [fgType, multiplier, scaleType, borderless, showFps, hudCorner]
+    [fgType, multiplier, scaleType, borderless, showFps, hudCorner, hudStyle]
   );
 
   const loadEnv = useCallback(async () => {
@@ -329,6 +331,11 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
             </div>
 
             <div>
+              <div className="text-[10px] font-bold text-slate-400 uppercase">1% Low</div>
+              <div className="text-lg font-black text-amber-300">{liveHud.onePercentLowFps} FPS</div>
+            </div>
+
+            <div>
               <div className="text-[10px] font-bold text-slate-400 uppercase">Frame Time</div>
               <div className="text-lg font-black text-white">{liveHud.frameTimeMs} ms</div>
             </div>
@@ -341,8 +348,10 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
             </div>
 
             <div>
-              <div className="text-[10px] font-bold text-slate-400 uppercase">CPU</div>
-              <div className="text-lg font-black text-cyan-300">{liveHud.cpuLoad}%</div>
+              <div className="text-[10px] font-bold text-slate-400 uppercase">CPU / RAM</div>
+              <div className="text-lg font-black text-cyan-300">
+                {liveHud.cpuLoad}% / {liveHud.ramPercent}%
+              </div>
             </div>
           </div>
         </div>
@@ -654,6 +663,52 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
                     de: 'Oben Links',
                     es: 'Arriba Izquierda',
                     ru: 'Сверху слева',
+                  })}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-slate-400 block mb-1.5">
+                {tx(lang, {
+                  tr: 'HUD Görünümü',
+                  en: 'HUD Style',
+                  de: 'HUD-Stil',
+                  es: 'Estilo del HUD',
+                  ru: 'Стиль оверлея',
+                })}
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => setHudStyle('glass')}
+                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    hudStyle === 'glass'
+                      ? 'bg-emerald-500/25 border-emerald-400/50 text-white'
+                      : 'bg-white/[0.03] border-white/[0.08] text-slate-400'
+                  }`}
+                >
+                  {tx(lang, {
+                    tr: 'Cam Bilgi Kartı',
+                    en: 'Glass Card',
+                    de: 'Glaskarte',
+                    es: 'Tarjeta Cristal',
+                    ru: 'Стекло-карта',
+                  })}
+                </button>
+                <button
+                  onClick={() => setHudStyle('transparent')}
+                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    hudStyle === 'transparent'
+                      ? 'bg-emerald-500/25 border-emerald-400/50 text-white'
+                      : 'bg-white/[0.03] border-white/[0.08] text-slate-400'
+                  }`}
+                >
+                  {tx(lang, {
+                    tr: 'Tam Şeffaf OSD',
+                    en: 'Pure Transparent',
+                    de: 'Voll Transparent',
+                    es: 'Transparente Puro',
+                    ru: 'Прозрачный OSD',
                   })}
                 </button>
               </div>
