@@ -1,6 +1,6 @@
 ﻿import fs from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { app, BrowserWindow, screen } from 'electron';
 import { FrameGenEnvironment, FrameGenHudMetrics, FrameGenOptions } from '../types';
@@ -35,12 +35,160 @@ let mainNotifyCb: ((metrics: FrameGenHudMetrics | null) => void) | null = null;
 let currentOptions: FrameGenOptions = {
   fgType: 'fg45',
   multiplier: 2,
-  scaleType: 'behvio-ai',
+  scaleType: 'fsr',
+  sharpness: 0.85,
+  captureMethod: 0,
+  delaySec: 3,
+  windowedScale: false,
+  gameMode3d: true,
+  frameRateLimit: 0,
   borderless: true,
   showFps: true,
   hudCorner: 'top-right',
   hudStyle: 'glass',
 };
+
+function getMagpieDir(): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'magpie');
+  }
+  return path.join(app.getAppPath(), 'resources', 'magpie');
+}
+
+function getMagpieConfigPath(): string {
+  const localAppData = process.env.LOCALAPPDATA || path.join(app.getPath('appData'), '..', 'Local');
+  return path.join(localAppData, 'Magpie', 'config', 'v5', 'config.json');
+}
+
+function writeMagpieConfig(options: FrameGenOptions): void {
+  const cfgPath = getMagpieConfigPath();
+  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+  const sharp = Math.max(0, Math.min(1, Number(options.sharpness ?? 0.85)));
+  const modeIndexMap: Record<string, number> = {
+    lanczos: 0,
+    fsr: 1,
+    nis: 2,
+    fsrcnnx: 3,
+    'behvio-ai': 3,
+    anime4k: 4,
+    integer: 5,
+  };
+  const selectedModeIdx = modeIndexMap[options.scaleType] ?? 1;
+
+  const configObj = {
+    language: '',
+    theme: 2,
+    windowPos: { centerX: 698.0, centerY: 553.0, width: 980.0, height: 690.0, maximized: false },
+    shortcuts: {
+      scale: 3137,
+      windowedModeScale: 3153,
+      toolbar: 3140,
+      takeScreenshot: 3155,
+    },
+    countdownSeconds: 0,
+    developerMode: false,
+    debugMode: false,
+    benchmarkMode: false,
+    disableTopmost: false,
+    disableEffectCache: false,
+    disableFontCache: false,
+    saveEffectSources: false,
+    warningsAreErrors: false,
+    allowScalingMaximized: false,
+    keepScreenOn: true,
+    simulateExclusiveFullscreen: false,
+    alwaysRunAsAdmin: false,
+    showNotifyIcon: true,
+    inlineParams: false,
+    autoCheckForUpdates: false,
+    checkForPreviewUpdates: false,
+    updateCheckDate: 0,
+    duplicateFrameDetectionMode: 1,
+    enableStatisticsForDynamicDetection: false,
+    minFrameRate: 10.0,
+    disableFP16: false,
+    scalingModes: [
+      {
+        name: 'Lanczos',
+        effects: [{ name: 'Lanczos', scalingType: 1 }],
+      },
+      {
+        name: 'FSR',
+        effects: [
+          { name: 'FSR\\FSR_EASU', scalingType: 1 },
+          { name: 'FSR\\FSR_RCAS', parameters: { sharpness: sharp } },
+        ],
+      },
+      {
+        name: 'NIS',
+        effects: [
+          { name: 'NIS\\NIS', scalingType: 1, parameters: { sharpness: sharp } },
+        ],
+      },
+      {
+        name: 'FSRCNNX',
+        effects: [{ name: 'FSRCNNX\\FSRCNNX' }],
+      },
+      {
+        name: 'Anime4K',
+        effects: [{ name: 'Anime4K\\Anime4K_Upscale_Denoise_L' }],
+      },
+      {
+        name: 'Integer Scale 2x',
+        effects: [{ name: 'Nearest', scalingType: 0, scale: { x: 2.0, y: 2.0 } }],
+      },
+    ],
+    profiles: [
+      {
+        scalingMode: selectedModeIdx,
+        captureMethod: options.captureMethod ?? 0,
+        multiMonitorUsage: 0,
+        initialWindowedScaleFactor: 0,
+        customInitialWindowedScaleFactor: 1.25,
+        fullscreenInitialToolbarState: 2,
+        windowedInitialToolbarState: 2,
+        screenshotsDir: '',
+        screenshotFilenameTemplate: '',
+        graphicsCardId: { idx: -1, vendorId: 0, deviceId: 0 },
+        frameRateLimiterEnabled: Boolean(options.frameRateLimit && options.frameRateLimit > 0),
+        maxFrameRate: Number(options.frameRateLimit || 60),
+        '3DGameMode': options.gameMode3d ?? true,
+        captureTitleBar: false,
+        adjustCursorSpeed: true,
+        disableDirectFlip: false,
+        cursorScaling: 2,
+        customCursorScaling: 1.0,
+        cursorInterpolationMode: 0,
+        autoHideCursorEnabled: false,
+        autoHideCursorDelay: 3.0,
+        croppingEnabled: false,
+        cropping: { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 },
+        outputAlignment: 4,
+      },
+    ],
+    overlay: { windows: {} },
+  };
+
+  fs.writeFileSync(cfgPath, JSON.stringify(configObj, null, 4), 'utf-8');
+}
+
+async function stopMagpieProcess(): Promise<void> {
+  const ps = `
+    Add-Type -TypeDefinition @"
+      using System;
+      using System.Runtime.InteropServices;
+      public class BehvioMagStop {
+        [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern uint RegisterWindowMessage(string s);
+        [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+      }
+"@
+    $qm = [BehvioMagStop]::RegisterWindowMessage("WM_MAGPIE_QUIT")
+    [BehvioMagStop]::PostMessage([IntPtr]::new(0xffff), $qm, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+    Start-Sleep -Milliseconds 250
+    Get-Process -Name 'Magpie' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  `;
+  await runPowerShellUtf8(ps, 4000).catch(() => {});
+}
 
 export function setFrameGenMetricsListener(cb: (metrics: FrameGenHudMetrics | null) => void) {
   mainNotifyCb = cb;
@@ -216,7 +364,10 @@ function formatModeBadges(opts: FrameGenOptions): { modeLabel: string; scaleLabe
       ? `BEHVIO FG 4.0 • X${opts.multiplier}`
       : 'BEHVIO SCALE';
   const scaleMap: Record<FrameGenOptions['scaleType'], string> = {
-    'behvio-ai': 'SPATIAL',
+    'behvio-ai': 'FSRCNNX',
+    fsrcnnx: 'FSRCNNX',
+    anime4k: 'ANIME4K',
+    lanczos: 'LANCZOS',
     fsr: 'FSR',
     nis: 'NIS',
     integer: 'INT',
@@ -595,6 +746,121 @@ export async function scaleForegroundWindow(
     currentOptions = { ...currentOptions, ...options };
   }
 
+  const magpieExe = path.join(getMagpieDir(), 'Magpie.exe');
+  const useMagpie = currentOptions.scaleType !== 'off' && fs.existsSync(magpieExe);
+
+  if (useMagpie) {
+    // Ön plandaki pencerenin Behvio olmadığından emin ol
+    const fgCheck = await runPowerShellUtf8(
+      `
+      Add-Type @"
+        using System;
+        using System.Text;
+        using System.Runtime.InteropServices;
+        public class BehvioFgChk {
+          [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+          [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
+        }
+"@
+      $h = [BehvioFgChk]::GetForegroundWindow()
+      [uint32]$procId = 0
+      [BehvioFgChk]::GetWindowThreadProcessId($h, [ref]$procId) | Out-Null
+      $p = Get-Process -Id $procId -ErrorAction SilentlyContinue
+      $sb = New-Object System.Text.StringBuilder 256
+      [BehvioFgChk]::GetWindowText($h, $sb, 256) | Out-Null
+      $title = $sb.ToString()
+      if (-not $title -and $p) { $title = $p.ProcessName }
+      [PSCustomObject]@{ pid = [int]$procId; proc = ($p.ProcessName); title = $title } | ConvertTo-Json -Compress
+    `,
+      5000
+    );
+
+    let targetTitle = 'Oyun';
+    let targetPid: number | null = null;
+    try {
+      const parsed = JSON.parse(fgCheck || '{}');
+      targetTitle = parsed.title || parsed.proc || 'Oyun';
+      targetPid = Number(parsed.pid) || null;
+      if (parsed.proc && /^(electron|Behvio|explorer|ShellExperienceHost|SearchHost)$/i.test(parsed.proc)) {
+        return {
+          ok: false,
+          message: 'Geri sayım bitmeden lütfen ölçeklemek istediğin oyun penceresine tıkla (ön planda Behvio var).',
+        };
+      }
+    } catch {
+      return { ok: false, message: 'Ön plan penceresi okunamadı.' };
+    }
+
+    await stopMagpieProcess();
+    writeMagpieConfig(currentOptions);
+
+    const child = spawn(magpieExe, ['-t'], {
+      cwd: getMagpieDir(),
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+
+    // Magpie_Hotkey mesaj penceresinin açılmasını bekle ve WM_HOTKEY gönder
+    const wParamVal = currentOptions.windowedScale ? 1 : 0;
+    const triggerOut = await runPowerShellUtf8(
+      `
+      Add-Type @"
+        using System;
+        using System.Runtime.InteropServices;
+        public class BehvioMagTrig {
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr c, string cls, string t);
+          [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+        }
+"@
+      $hk = [IntPtr]::Zero
+      for ($i = 0; $i -lt 35; $i++) {
+        $hk = [BehvioMagTrig]::FindWindowEx([IntPtr]::new(-3), [IntPtr]::Zero, "Magpie_Hotkey", $null)
+        if ($hk -ne [IntPtr]::Zero) { break }
+        Start-Sleep -Milliseconds 100
+      }
+      if ($hk -eq [IntPtr]::Zero) { Write-Output "NO_HOTKEY"; exit }
+      [BehvioMagTrig]::PostMessage($hk, 0x0312, [IntPtr]::new(${wParamVal}), [IntPtr]::Zero) | Out-Null
+      Start-Sleep -Milliseconds 350
+      $scaledWin = [BehvioMagTrig]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, "Window_Magpie_967EB565-6F73-4E94-AE53-00CC42592A22", $null)
+      if ($scaledWin -ne [IntPtr]::Zero) { Write-Output "SCALING_OK" } else { Write-Output "TRIGGERED" }
+    `,
+      7000
+    );
+
+    if (triggerOut.includes('NO_HOTKEY')) {
+      return {
+        ok: false,
+        message: 'Magpie GPU ölçekleyici başlatılamadı. Pencere modunda bir oyun açıp tekrar dene.',
+      };
+    }
+
+    activeScaledWindow = {
+      hwnd: 'MAGPIE',
+      pid: targetPid || 0,
+      title: targetTitle,
+      originalStyle: 0,
+      left: 0,
+      top: 0,
+      width: 0,
+      height: 0,
+    };
+
+    if (currentOptions.showFps) {
+      await startElevatedPresentMon(targetPid);
+      await startHudOverlay(currentOptions);
+    }
+
+    const modeName = currentOptions.scaleType.toUpperCase();
+    return {
+      ok: true,
+      title: targetTitle,
+      message: `${targetTitle} — Magpie DX11 GPU (${modeName}) ile ${currentOptions.windowedScale ? 'Pencere' : 'Tam Ekran'} ölçeklendi!`,
+    };
+  }
+
   const script = `
     Add-Type @"
       using System;
@@ -696,11 +962,15 @@ export async function scaleForegroundWindow(
 
 export async function restoreScaledWindow(): Promise<{ ok: boolean; message: string }> {
   stopHudOverlay();
+  await stopMagpieProcess();
   if (!activeScaledWindow) {
     return { ok: true, message: 'Ölçekleme ve FPS göstergesi kapatıldı.' };
   }
   const st = activeScaledWindow;
   activeScaledWindow = null;
+  if (st.hwnd === 'MAGPIE') {
+    return { ok: true, message: `${st.title} Magpie GPU ölçeklemesi durduruldu.` };
+  }
 
   const script = `
     Add-Type @"

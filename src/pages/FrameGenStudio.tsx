@@ -57,9 +57,13 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
   const [flowScale, setFlowScale] = useState(75);
   const [perfMode, setPerfMode] = useState(false);
 
-  const [scaleType, setScaleType] = useState<'off' | 'behvio-ai' | 'fsr' | 'nis' | 'integer'>('behvio-ai');
-  const [scaleMode, setScaleMode] = useState<'auto' | 'custom'>('auto');
-  const [sharpness, setSharpness] = useState(5);
+  const [scaleType, setScaleType] = useState<
+    'off' | 'behvio-ai' | 'fsr' | 'nis' | 'fsrcnnx' | 'anime4k' | 'lanczos' | 'integer'
+  >('fsr');
+  const [sharpness, setSharpness] = useState(8);
+  const [captureMethod, setCaptureMethod] = useState<0 | 1 | 2>(0);
+  const [windowedScale, setWindowedScale] = useState(false);
+  const [gameMode3d, setGameMode3d] = useState(true);
   const [borderless, setBorderless] = useState(true);
 
   const [syncMode, setSyncMode] = useState<'off' | 'default' | 'vsync'>('default');
@@ -74,12 +78,17 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
       fgType,
       multiplier,
       scaleType,
+      sharpness: sharpness / 10,
+      captureMethod,
+      delaySec,
+      windowedScale,
+      gameMode3d,
       borderless,
       showFps,
       hudCorner,
       hudStyle,
     }),
-    [fgType, multiplier, scaleType, borderless, showFps, hudCorner, hudStyle]
+    [fgType, multiplier, scaleType, sharpness, captureMethod, delaySec, windowedScale, gameMode3d, borderless, showFps, hudCorner, hudStyle]
   );
 
   const loadEnv = useCallback(async () => {
@@ -492,82 +501,86 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
           </div>
         </div>
 
-        {/* Column 2: Scaling */}
+        {/* Column 2: Scaling (Magpie DX11 HLSL GPU Engine) */}
         <div className="glass-card rounded-2xl p-5 space-y-4">
-          <div className="text-xs font-black uppercase tracking-wider text-cyan-300 border-b border-white/[0.07] pb-2.5">
-            {tx(lang, {
-              tr: 'Ölçekleme',
-              en: 'Upscaling',
-              de: 'Skalierung',
-              es: 'Escalado',
-              ru: 'Масштабирование',
-            })}
+          <div className="flex items-center justify-between border-b border-white/[0.07] pb-2.5">
+            <span className="text-xs font-black uppercase tracking-wider text-cyan-300">
+              {tx(lang, {
+                tr: 'GPU Ölçekleme (Magpie DX11)',
+                en: 'GPU Upscaling (Magpie DX11)',
+                de: 'GPU-Skalierung (Magpie DX11)',
+                es: 'Escalado GPU (Magpie DX11)',
+                ru: 'GPU Масштаб (Magpie DX11)',
+              })}
+            </span>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/30">
+              HLSL
+            </span>
           </div>
 
           <div className="space-y-3">
             <div>
               <label className="text-[11px] font-semibold text-slate-400 block mb-1.5">
                 {tx(lang, {
-                  tr: 'Ölçekleme Türü',
-                  en: 'Scaling Type',
-                  de: 'Skalierungstyp',
-                  es: 'Tipo de Escalado',
-                  ru: 'Тип масштабирования',
+                  tr: 'Ölçekleme Shader Motoru',
+                  en: 'Scaling Shader Engine',
+                  de: 'Skalierungs-Shader',
+                  es: 'Motor Shader',
+                  ru: 'Шейдер масштаба',
                 })}
               </label>
               <select
                 value={scaleType}
                 onChange={(e) =>
-                  setScaleType(e.target.value as 'off' | 'behvio-ai' | 'fsr' | 'nis' | 'integer')
+                  setScaleType(
+                    e.target.value as
+                      | 'off'
+                      | 'fsr'
+                      | 'nis'
+                      | 'fsrcnnx'
+                      | 'anime4k'
+                      | 'lanczos'
+                      | 'integer'
+                  )
                 }
                 className="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-[#0a0e18] border border-white/10 text-white focus:outline-none focus:border-cyan-500/60"
               >
+                <option value="fsr">AMD FSR 1.0 (EASU + RCAS)</option>
+                <option value="nis">NVIDIA Image Scaling (NIS)</option>
+                <option value="fsrcnnx">FSRCNNX (Yapay Zeka / Sinir Ağı)</option>
+                <option value="anime4k">Anime4K (Çizim / Stilize)</option>
+                <option value="lanczos">Lanczos (Keskin Klasik)</option>
+                <option value="integer">Integer 2x (Piksel Koruma)</option>
                 <option value="off">
-                  {tx(lang, { tr: 'Kapalı', en: 'Off', de: 'Aus', es: 'Desactivado', ru: 'Выкл' })}
+                  {tx(lang, { tr: 'Sadece Kenarlıksız Pencere', en: 'Borderless Only', de: 'Nur Rahmenlos', es: 'Solo Sin Bordes', ru: 'Только без рамок' })}
                 </option>
-                <option value="behvio-ai">Behvio Spatial</option>
-                <option value="fsr">AMD FSR</option>
-                <option value="nis">NVIDIA NIS</option>
-                <option value="integer">Integer</option>
               </select>
             </div>
 
-            <div>
-              <label className="text-[11px] font-semibold text-slate-400 block mb-1.5">
-                {tx(lang, {
-                  tr: 'Ölçekleme Modu',
-                  en: 'Scaling Mode',
-                  de: 'Skalierungsmodus',
-                  es: 'Modo de Escalado',
-                  ru: 'Режим масштаба',
-                })}
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => setScaleMode('auto')}
-                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                    scaleMode === 'auto'
-                      ? 'bg-cyan-500/25 border-cyan-400/50 text-white'
-                      : 'bg-white/[0.03] border-white/[0.08] text-slate-400'
-                  }`}
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">
+                  {tx(lang, { tr: 'Yakalama Yöntemi', en: 'Capture', de: 'Aufnahme', es: 'Captura', ru: 'Захват' })}
+                </label>
+                <select
+                  value={captureMethod}
+                  onChange={(e) => setCaptureMethod(Number(e.target.value) as 0 | 1 | 2)}
+                  className="w-full px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-[#0a0e18] border border-white/10 text-white focus:outline-none"
                 >
-                  {tx(lang, { tr: 'Otomatik', en: 'Auto', de: 'Automatisch', es: 'Automático', ru: 'Авто' })}
-                </button>
+                  <option value={0}>Graphics Capture (Önerilen)</option>
+                  <option value={1}>Desktop Duplication</option>
+                  <option value={2}>GDI (Eski Oyunlar)</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">
+                  {tx(lang, { tr: 'Çıkış Modu', en: 'Output', de: 'Ausgabe', es: 'Salida', ru: 'Вывод' })}
+                </label>
                 <button
-                  onClick={() => setScaleMode('custom')}
-                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                    scaleMode === 'custom'
-                      ? 'bg-cyan-500/25 border-cyan-400/50 text-white'
-                      : 'bg-white/[0.03] border-white/[0.08] text-slate-400'
-                  }`}
+                  onClick={() => setWindowedScale(!windowedScale)}
+                  className="w-full py-1.5 px-2.5 rounded-xl text-[11px] font-bold border bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.08] cursor-pointer"
                 >
-                  {tx(lang, {
-                    tr: 'Özel Oran',
-                    en: 'Custom Factor',
-                    de: 'Eigener Faktor',
-                    es: 'Factor Propio',
-                    ru: 'Свой коэффициент',
-                  })}
+                  {windowedScale ? 'Pencere Ölçekle' : 'Tam Ekran Ölçekle'}
                 </button>
               </div>
             </div>
@@ -576,7 +589,7 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
               <div className="flex items-center justify-between text-[11px] mb-1">
                 <span className="font-semibold text-slate-400">
                   {tx(lang, {
-                    tr: 'Keskinlik',
+                    tr: 'RCAS / NIS Keskinlik',
                     en: 'Sharpness',
                     de: 'Schärfe',
                     es: 'Nitidez',
@@ -597,15 +610,24 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
 
             <ToggleRow
               label={tx(lang, {
-                tr: 'Kenarlıksız Tam Ekran',
-                en: 'Borderless Fullscreen',
-                de: 'Rahmenloses Vollbild',
-                es: 'Pantalla Completa sin Bordes',
-                ru: 'Безрамочный полный экран',
+                tr: '3D Oyun Modu (Düşük Gecikme)',
+                en: '3D Game Mode',
+                de: '3D-Spielmodus',
+                es: 'Modo Juego 3D',
+                ru: '3D Игровой режим',
               })}
-              checked={borderless}
-              onChange={setBorderless}
+              checked={gameMode3d}
+              onChange={setGameMode3d}
             />
+            <div className="text-[11px] text-slate-400 bg-white/[0.03] border border-white/[0.06] rounded-xl p-2.5 leading-relaxed">
+              {tx(lang, {
+                tr: 'Magpie v0.13 GPU shaderları oyun dosyalarına dokunmadan pencereyi tam ekran ölçekler (anti-cheat güvenli). Oyun içi gerçek Kare Üretimi (FSR 3.1 FG) için DLSS / Upscaler sekmesini kullanabilirsin.',
+                en: 'Magpie v0.13 GPU shaders upscale any windowed game without modifying game files (anti-cheat safe). For in-game FSR 3.1 Frame Gen, use the DLSS / Upscaler tab.',
+                de: 'Magpie v0.13 skaliert Spiele per DX11-Shader ohne Dateiänderung. Für echtes FSR 3.1 Frame Gen nutze den DLSS/Upscaler-Tab.',
+                es: 'Magpie v0.13 escala con shaders DX11 sin tocar archivos del juego. Para FSR 3.1 FG usa la pestaña DLSS / Upscaler.',
+                ru: 'Magpie v0.13 масштабирует окно через шейдеры DX11 без вмешательства в файлы игры.',
+              })}
+            </div>
           </div>
         </div>
 

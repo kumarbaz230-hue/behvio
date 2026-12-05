@@ -196,6 +196,10 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
     () => pageCache.networkStatus?.activeRouteRegionId || 'fr-par'
   );
   const [useBackbone, setUseBackbone] = useState<boolean>(true);
+  const [vpnMode, setVpnMode] = useState<'warp-scan' | 'country-cfon' | 'custom-wg'>('warp-scan');
+  const [customWgPath, setCustomWgPath] = useState<string | null>(
+    () => pageCache.networkStatus?.customWgPath || null
+  );
   const [optimizingRoute, setOptimizingRoute] = useState<boolean>(false);
   const [routeResult, setRouteResult] = useState<RouteOptimizeResult | null>(null);
 
@@ -242,13 +246,28 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
     }
   };
 
+  const handlePickWgConf = async () => {
+    const res = await window.behvio.network.pickWgConf();
+    if (res.ok && res.path) {
+      setCustomWgPath(res.path);
+      setVpnMode('custom-wg');
+      onNotify(`WireGuard profili seçildi: ${res.name}`, 'info');
+    }
+  };
+
   const handleOptimizeRoute = async () => {
+    if (vpnMode === 'custom-wg' && !customWgPath) {
+      onNotify('Önce bir WireGuard (.conf) profili seçmelisin.', 'error');
+      return;
+    }
     setOptimizingRoute(true);
     try {
       const res = await window.behvio.network.optimizeRoute(
         selectedRegion,
         status?.interfaceAlias || '',
-        useBackbone
+        useBackbone,
+        vpnMode,
+        customWgPath
       );
       setRouteResult(res);
       onNotify(res.message, res.ok ? 'success' : 'error');
@@ -371,12 +390,16 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
 
           <span
             className={`text-[11px] font-black px-3 py-1 rounded-full border ${
-              routeActive
+              status?.warpConnected
                 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : routeActive
+                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
                 : 'bg-white/[0.06] text-slate-400 border-white/10'
             }`}
           >
-            {routeActive
+            {status?.warpConnected
+              ? `BehvioVPN TUN AKTİF${status.vpnCountry ? ` (${status.vpnCountry})` : ''}`
+              : routeActive
               ? tx(lang, {
                   tr: 'ROTA OPTİMİZE EDİLDİ',
                   en: 'ROUTE OPTIMIZED',
@@ -419,6 +442,64 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
               </button>
             );
           })}
+        </div>
+
+        {/* Headless VPN Tunnel Mode Selector */}
+        <div className="bg-black/30 border border-white/[0.08] rounded-xl p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-black uppercase tracking-wider text-cyan-300">
+              BehvioVPN Tünel Modu (Harici Pencere Açılmaz)
+            </span>
+            <button
+              onClick={handlePickWgConf}
+              className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 cursor-pointer"
+            >
+              {customWgPath
+                ? `Profil: ${customWgPath.split(/[\\/]/).pop()}`
+                : 'WireGuard (.conf) İçe Aktar'}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <button
+              onClick={() => setVpnMode('warp-scan')}
+              className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                vpnMode === 'warp-scan'
+                  ? 'bg-cyan-500/20 border-cyan-400/60 text-white'
+                  : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.06]'
+              }`}
+            >
+              <div className="text-xs font-bold">WARP Omurgası (--scan)</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">
+                En düşük pingli Cloudflare Anycast WireGuard çıkışını tarar; bozuk ISS rotalarını aşar.
+              </div>
+            </button>
+            <button
+              onClick={() => setVpnMode('country-cfon')}
+              className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                vpnMode === 'country-cfon'
+                  ? 'bg-violet-500/20 border-violet-400/60 text-white'
+                  : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.06]'
+              }`}
+            >
+              <div className="text-xs font-bold">Ülke Çıkışlı VPN (Psiphon)</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">
+                Seçili ülkeden gerçek çıkış IP’si verir (bölge kilidi / sansür aşımı). Not: Aktarma ping ekleyebilir.
+              </div>
+            </button>
+            <button
+              onClick={() => setVpnMode('custom-wg')}
+              className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                vpnMode === 'custom-wg'
+                  ? 'bg-emerald-500/20 border-emerald-400/60 text-white'
+                  : 'bg-white/[0.03] border-white/[0.07] text-slate-300 hover:bg-white/[0.06]'
+              }`}
+            >
+              <div className="text-xs font-bold">Özel WireGuard (.conf)</div>
+              <div className="text-[10px] text-slate-400 mt-0.5">
+                Seçtiğin .conf sunucusuna BehvioVPN TUN ile direkt bağlanır; düşük pingli özel sunucular için idealdir.
+              </div>
+            </button>
+          </div>
         </div>
 
         {/* Controls + Backbone Toggle + Before/After Telemetry */}

@@ -39,6 +39,7 @@ import {
   flushDnsCache,
   getNetworkStatus,
   optimizeCountryRoute,
+  pickWireGuardConf,
   pingGameServers,
   resetCountryRoute,
 } from './services/network';
@@ -548,12 +549,19 @@ ipcMain.handle('network:disableStabilizer', async (_e, interfaceAlias: string) =
 );
 ipcMain.handle(
   'network:optimizeRoute',
-  async (_e, regionId: string, interfaceAlias: string, useBackboneTunnel: boolean) =>
-    optimizeCountryRoute(regionId, interfaceAlias, useBackboneTunnel)
+  async (
+    _e,
+    regionId: string,
+    interfaceAlias: string,
+    useBackboneTunnel: boolean,
+    vpnMode?: 'warp-scan' | 'country-cfon' | 'custom-wg',
+    customWgPath?: string | null
+  ) => optimizeCountryRoute(regionId, interfaceAlias, useBackboneTunnel, vpnMode, customWgPath)
 );
 ipcMain.handle('network:resetRoute', async (_e, interfaceAlias: string) =>
   resetCountryRoute(interfaceAlias)
 );
+ipcMain.handle('network:pickWgConf', async () => pickWireGuardConf(mainWindow));
 ipcMain.handle('network:flushDns', async () => flushDnsCache());
 
 // Auto-Patch Engine & Community Turkish Patch Catalog

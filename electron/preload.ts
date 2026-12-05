@@ -123,10 +123,16 @@ const behvioApi = {
       ipcRenderer.invoke('network:enableStabilizer', interfaceAlias),
     disableStabilizer: (interfaceAlias: string) =>
       ipcRenderer.invoke('network:disableStabilizer', interfaceAlias),
-    optimizeRoute: (regionId: string, interfaceAlias: string, useBackboneTunnel: boolean) =>
-      ipcRenderer.invoke('network:optimizeRoute', regionId, interfaceAlias, useBackboneTunnel),
+    optimizeRoute: (
+      regionId: string,
+      interfaceAlias: string,
+      useBackboneTunnel: boolean,
+      vpnMode?: 'warp-scan' | 'country-cfon' | 'custom-wg',
+      customWgPath?: string | null
+    ) => ipcRenderer.invoke('network:optimizeRoute', regionId, interfaceAlias, useBackboneTunnel, vpnMode, customWgPath),
     resetRoute: (interfaceAlias: string) =>
       ipcRenderer.invoke('network:resetRoute', interfaceAlias),
+    pickWgConf: () => ipcRenderer.invoke('network:pickWgConf'),
     flushDns: () => ipcRenderer.invoke('network:flushDns'),
   },
   autopatch: {

@@ -199,6 +199,9 @@ export interface NetworkStatusReport {
   stabilizerActive: boolean;
   activeRouteRegionId?: string | null;
   warpConnected?: boolean;
+  vpnMode?: 'off' | 'warp-scan' | 'country-cfon' | 'custom-wg';
+  vpnCountry?: string | null;
+  customWgPath?: string | null;
 }
 
 export interface RouteOptimizeResult {
@@ -216,7 +219,13 @@ export interface RouteOptimizeResult {
 export interface FrameGenOptions {
   fgType: 'off' | 'fg40' | 'fg45';
   multiplier: 2 | 3 | 4;
-  scaleType: 'off' | 'behvio-ai' | 'fsr' | 'nis' | 'integer';
+  scaleType: 'off' | 'behvio-ai' | 'fsr' | 'nis' | 'fsrcnnx' | 'anime4k' | 'lanczos' | 'integer';
+  sharpness?: number;
+  captureMethod?: 0 | 1 | 2;
+  delaySec?: number;
+  windowedScale?: boolean;
+  gameMode3d?: boolean;
+  frameRateLimit?: number;
   borderless: boolean;
   showFps: boolean;
   hudCorner: 'top-right' | 'top-left';
@@ -474,9 +483,12 @@ export interface BehvioBridge {
     optimizeRoute: (
       regionId: string,
       interfaceAlias: string,
-      useBackboneTunnel: boolean
+      useBackboneTunnel: boolean,
+      vpnMode?: 'warp-scan' | 'country-cfon' | 'custom-wg',
+      customWgPath?: string | null
     ) => Promise<RouteOptimizeResult>;
     resetRoute: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
+    pickWgConf: () => Promise<{ ok: boolean; path?: string; name?: string }>;
     flushDns: () => Promise<{ ok: boolean; message: string }>;
   };
   autopatch: {

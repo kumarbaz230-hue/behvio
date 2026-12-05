@@ -4,13 +4,37 @@ import net from 'net';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import dns from 'dns/promises';
-import { app } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import { NetworkStatusReport, RouteOptimizeResult, ServerPingResult } from '../types';
 import { getCacheDir, getStateDir } from '../paths';
 import { runPowerShellUtf8, sanitizeOutput } from './ps';
 
 const execFileAsync = promisify(execFile);
 const ROUTE_STATE_FILE = getStateDir('active_route.json');
+
+function getVpnDir(): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'vpn');
+  }
+  return path.join(app.getAppPath(), 'resources', 'vpn');
+}
+
+const REGION_TO_COUNTRY: Record<string, string> = {
+  'tr-ist': 'AT',
+  'de-fra': 'DE',
+  'fr-par': 'FR',
+  'nl-ams': 'IE',
+  'gb-lon': 'GB',
+  'pl-waw': 'CH',
+  'at-vie': 'AT',
+  'se-sto': 'SE',
+  'bh-me': 'IT',
+  'us-nyc': 'US',
+  'sa-ruh': 'IN',
+  'in-bom': 'IN',
+  'za-cpt': 'GB',
+  'jp-tyo': 'JP',
+};
 
 function getNetShieldDir(): string {
   if (app.isPackaged) {
@@ -51,20 +75,49 @@ const IXP_GATEWAYS = [
 
 const resolvedIpCache = new Map<string, string>();
 
-function readActiveRouteRegion(): string | null {
+async function isVpnTunRunningFast(): Promise<boolean> {
   try {
-    if (!fs.existsSync(ROUTE_STATE_FILE)) return null;
-    const data = JSON.parse(fs.readFileSync(ROUTE_STATE_FILE, 'utf8'));
-    return data?.regionId || null;
+    const { stdout } = await execFileAsync(
+      'tasklist.exe',
+      ['/FI', 'IMAGENAME eq tun2socks.exe', '/NH'],
+      { timeout: 2500, windowsHide: true, encoding: 'utf8' }
+    );
+    return /tun2socks\.exe/i.test(stdout);
   } catch {
-    return null;
+    return false;
   }
 }
 
-function saveActiveRouteRegion(regionId: string | null) {
+interface SavedRouteState {
+  regionId: string | null;
+  vpnMode?: 'off' | 'warp-scan' | 'country-cfon' | 'custom-wg';
+  vpnCountry?: string | null;
+  customWgPath?: string | null;
+}
+
+function readRouteState(): SavedRouteState {
   try {
+    if (!fs.existsSync(ROUTE_STATE_FILE)) return { regionId: null };
+    const data = JSON.parse(fs.readFileSync(ROUTE_STATE_FILE, 'utf8'));
+    return {
+      regionId: typeof data?.regionId === 'string' ? data.regionId : null,
+      vpnMode: data?.vpnMode || 'off',
+      vpnCountry: data?.vpnCountry || null,
+      customWgPath: data?.customWgPath || null,
+    };
+  } catch {
+    return { regionId: null };
+  }
+}
+
+function saveRouteState(state: SavedRouteState | null) {
+  try {
+    if (!state || !state.regionId) {
+      if (fs.existsSync(ROUTE_STATE_FILE)) fs.unlinkSync(ROUTE_STATE_FILE);
+      return;
+    }
     fs.mkdirSync(path.dirname(ROUTE_STATE_FILE), { recursive: true });
-    fs.writeFileSync(ROUTE_STATE_FILE, JSON.stringify({ regionId }), 'utf8');
+    fs.writeFileSync(ROUTE_STATE_FILE, JSON.stringify(state), 'utf8');
   } catch {
     // ignore
   }
@@ -224,10 +277,10 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
   const pingSabotageRisk: string[] = [];
   let stabilizerActive = false;
 
-  const [raw, dpiActive] = await Promise.all([
+  const [raw, dpiActive, tunAlive] = await Promise.all([
     runPowerShellUtf8(
       `
-      $ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true } | Sort-Object LinkSpeed -Descending | Select-Object -First 1
+      $ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true -and $_.Name -ne 'BehvioVPN' } | Sort-Object LinkSpeed -Descending | Select-Object -First 1
       $dns = @()
       if ($ad) {
         $dns = (Get-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses
@@ -250,6 +303,7 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
       6000
     ),
     isNetShieldRunningFast(),
+    isVpnTunRunningFast(),
   ]);
 
   try {
@@ -271,6 +325,7 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
     // ignore
   }
 
+  const savedRoute = readRouteState();
   return {
     adapterName,
     interfaceAlias,
@@ -279,8 +334,11 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
     pingSabotageRisk,
     dpiActive,
     stabilizerActive,
-    activeRouteRegionId: readActiveRouteRegion(),
-    warpConnected: false,
+    activeRouteRegionId: savedRoute.regionId,
+    warpConnected: tunAlive,
+    vpnMode: tunAlive ? (savedRoute.vpnMode || 'warp-scan') : 'off',
+    vpnCountry: tunAlive ? savedRoute.vpnCountry || null : null,
+    customWgPath: savedRoute.customWgPath || null,
   };
 }
 
@@ -333,10 +391,27 @@ async function pickFastestGatewayForHost(targetHost: string): Promise<(typeof IX
   return results[0]?.gw || IXP_GATEWAYS[0];
 }
 
+export async function pickWireGuardConf(
+  win: BrowserWindow | null
+): Promise<{ ok: boolean; path?: string; name?: string }> {
+  const res = await dialog.showOpenDialog(win || undefined as unknown as BrowserWindow, {
+    title: 'WireGuard Profil (.conf) Seç',
+    properties: ['openFile'],
+    filters: [{ name: 'WireGuard Config', extensions: ['conf'] }],
+  });
+  if (res.canceled || res.filePaths.length === 0) {
+    return { ok: false };
+  }
+  const chosen = res.filePaths[0];
+  return { ok: true, path: chosen, name: path.basename(chosen) };
+}
+
 export async function optimizeCountryRoute(
   regionId: string,
   interfaceAlias: string,
-  enableDeepNicTuning: boolean
+  enableDeepNicTuning: boolean,
+  vpnMode: 'warp-scan' | 'country-cfon' | 'custom-wg' = 'warp-scan',
+  customWgPath?: string | null
 ): Promise<RouteOptimizeResult> {
   const target = REGION_SERVERS.find((r) => r.id === regionId) || REGION_SERVERS[0];
   const [before, bestGw] = await Promise.all([
@@ -347,7 +422,62 @@ export async function optimizeCountryRoute(
   const safeAlias = interfaceAlias.replace(/[^a-zA-Z0-9\s._()-]/g, '').trim();
   const adapterSelect = safeAlias
     ? `$ad = Get-NetAdapter -Name '${safeAlias}' -ErrorAction SilentlyContinue`
-    : `$ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true } | Sort-Object LinkSpeed -Descending | Select-Object -First 1`;
+    : `$ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true -and $_.Name -ne 'BehvioVPN' } | Sort-Object LinkSpeed -Descending | Select-Object -First 1`;
+
+  const vpnDir = getVpnDir();
+  const warpExe = path.join(vpnDir, 'warp-plus.exe');
+  const tunExe = path.join(vpnDir, 'tun2socks.exe');
+  const vpnCacheDir = getCacheDir('vpn');
+  fs.mkdirSync(vpnCacheDir, { recursive: true });
+
+  const hasVpnBins = fs.existsSync(warpExe) && fs.existsSync(tunExe);
+  const countryCode = REGION_TO_COUNTRY[target.id] || 'DE';
+
+  let warpArgsPs = `'--scan','--rtt','900ms','-4','-b','127.0.0.1:8086','--cache-dir','${vpnCacheDir.replace(/'/g, "''")}'`;
+  if (vpnMode === 'country-cfon') {
+    warpArgsPs = `'--cfon','--country','${countryCode}','-4','-b','127.0.0.1:8086','--cache-dir','${vpnCacheDir.replace(/'/g, "''")}'`;
+  } else if (vpnMode === 'custom-wg' && customWgPath && fs.existsSync(customWgPath)) {
+    warpArgsPs = `'--wgconf','${customWgPath.replace(/'/g, "''")}','-b','127.0.0.1:8086','--cache-dir','${vpnCacheDir.replace(/'/g, "''")}'`;
+  }
+
+  const vpnStartBlock = hasVpnBins
+    ? `
+# Start Headless BehvioVPN TUN (warp-plus + tun2socks + wintun — ZERO external popups)
+Get-Process -Name 'tun2socks','warp-plus' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 300
+$phyName = if ($ad) { $ad.Name } else { '' }
+Start-Process -FilePath '${warpExe.replace(/'/g, "''")}' -ArgumentList @(${warpArgsPs}) -WorkingDirectory '${vpnDir.replace(/'/g, "''")}' -WindowStyle Hidden
+$ready = $false
+for ($i = 0; $i -lt 40; $i++) {
+  Start-Sleep -Milliseconds 350
+  try {
+    $tc = New-Object System.Net.Sockets.TcpClient
+    $ar = $tc.BeginConnect('127.0.0.1', 8086, $null, $null)
+    if ($ar.AsyncWaitHandle.WaitOne(200)) {
+      $tc.EndConnect($ar)
+      $tc.Close()
+      $ready = $true
+      break
+    }
+    $tc.Close()
+  } catch {}
+}
+if ($ready) {
+  $t2sArgs = @('-device','tun://BehvioVPN','-proxy','socks5://127.0.0.1:8086','-loglevel','silent')
+  if ($phyName) { $t2sArgs += @('-interface', $phyName) }
+  Start-Process -FilePath '${tunExe.replace(/'/g, "''")}' -ArgumentList $t2sArgs -WorkingDirectory '${vpnDir.replace(/'/g, "''")}' -WindowStyle Hidden
+  for ($j = 0; $j -lt 20; $j++) {
+    Start-Sleep -Milliseconds 300
+    $tunAd = Get-NetAdapter -Name 'BehvioVPN' -ErrorAction SilentlyContinue
+    if ($tunAd) {
+      netsh interface ip set address name="BehvioVPN" static 172.19.0.2 255.255.255.252 172.19.0.1 3 | Out-Null
+      netsh interface ip set dns name="BehvioVPN" static 1.1.1.1 | Out-Null
+      break
+    }
+  }
+}
+`
+    : '';
 
   const nicHardwareBlock = enableDeepNicTuning
     ? `
@@ -371,16 +501,13 @@ if ($ad) {
 $ErrorActionPreference = 'SilentlyContinue'
 ${adapterSelect}
 
-# 1. Fastest Regional IXP Anycast Gateway (100% native inside Behvio — zero external popups)
 if ($ad) {
   Set-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -ServerAddresses ('${bestGw.primary}','${bestGw.secondary}')
 }
 
-# 2. DSCP 46 (Expedited Forwarding) Real-Time Gaming Packet Priority
 Remove-NetQosPolicy -Name 'BehvioRoutePriority' -Confirm:$false | Out-Null
 New-NetQosPolicy -Name 'BehvioRoutePriority' -Default -DSCPAction 46 -NetworkProfile All | Out-Null
 
-# 3. Proven Windows Low-Latency TCP/IP & Multimedia Stack (Nagle Off, Zero Throttling, RSS On)
 $mm = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile'
 Set-ItemProperty -Path $mm -Name 'NetworkThrottlingIndex' -Type DWord -Value 0xffffffff
 Set-ItemProperty -Path $mm -Name 'SystemResponsiveness' -Type DWord -Value 0
@@ -399,26 +526,38 @@ foreach ($iface in $ifaces) {
 netsh int tcp set global autotuninglevel=normal heuristics=disabled rss=enabled ecncapability=disabled timestamps=disabled rsc=disabled nonsackrttresiliency=disabled initialRto=2000 2>&1 | Out-Null
 netsh int ip set global taskoffload=enabled 2>&1 | Out-Null
 
-# 4. NIC Hardware Low-Latency Tuning (EEE Off, Interrupt Moderation Off, FlowControl Off)
 ${nicHardwareBlock}
+${vpnStartBlock}
 
-# 5. Flush stale ARP & DNS route caches
 arp -d * 2>&1 | Out-Null
 ipconfig /flushdns | Out-Null
 exit 0
 `;
 
-  const ok = await runElevatedScriptFile(psScript, 25000);
+  const ok = await runElevatedScriptFile(psScript, 45000);
   if (!ok) {
     return {
       ok: false,
-      message: 'Rota optimizasyonu uygulanamadı — yönetici (UAC) onayını kabul etmelisin.',
+      message: 'VPN & Rota tüneli başlatılamadı — yönetici (UAC) onayını kabul etmelisin.',
     };
   }
 
-  saveActiveRouteRegion(target.id);
+  const tunAlive = await isVpnTunRunningFast();
+  saveRouteState({
+    regionId: target.id,
+    vpnMode,
+    vpnCountry: vpnMode === 'country-cfon' ? countryCode : null,
+    customWgPath: customWgPath || null,
+  });
   resolvedIpCache.delete(target.host);
   const after = await probeTarget(target);
+
+  const modeDesc =
+    vpnMode === 'country-cfon'
+      ? `BehvioVPN (${countryCode} Çıkışı)`
+      : vpnMode === 'custom-wg'
+      ? 'Özel WireGuard Tüneli'
+      : 'BehvioVPN WARP Omurgası';
 
   return {
     ok: true,
@@ -427,9 +566,9 @@ exit 0
     afterMs: after.avgMs,
     beforeJitter: before.jitterMs,
     afterJitter: after.jitterMs,
-    gatewayUsed: bestGw.name,
-    tunnelActive: enableDeepNicTuning,
-    message: `${target.region} optimize edildi (${bestGw.name} + DSCP 46${enableDeepNicTuning ? ' + NIC Kilidi' : ''}) • ${before.avgMs ?? '--'} ms → ${after.avgMs ?? '--'} ms`,
+    gatewayUsed: tunAlive ? modeDesc : bestGw.name,
+    tunnelActive: tunAlive,
+    message: `${target.region} • ${tunAlive ? `${modeDesc} AKTİF` : `${bestGw.name} + NIC Optimize`} • ${before.avgMs ?? '--'} ms → ${after.avgMs ?? '--'} ms`,
   };
 }
 
@@ -439,10 +578,11 @@ export async function resetCountryRoute(
   const safeAlias = interfaceAlias.replace(/[^a-zA-Z0-9\s._()-]/g, '').trim();
   const adapterSelect = safeAlias
     ? `$ad = Get-NetAdapter -Name '${safeAlias}' -ErrorAction SilentlyContinue`
-    : `$ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true } | Sort-Object LinkSpeed -Descending | Select-Object -First 1`;
+    : `$ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true -and $_.Name -ne 'BehvioVPN' } | Sort-Object LinkSpeed -Descending | Select-Object -First 1`;
 
   const psScript = `
 $ErrorActionPreference = 'SilentlyContinue'
+Get-Process -Name 'tun2socks','warp-plus' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 ${adapterSelect}
 Remove-NetQosPolicy -Name 'BehvioRoutePriority' -Confirm:$false | Out-Null
 
@@ -469,11 +609,11 @@ exit 0
 
   const ok = await runElevatedScriptFile(psScript, 25000);
   if (ok) {
-    saveActiveRouteRegion(null);
+    saveRouteState(null);
     resolvedIpCache.clear();
     return {
       ok: true,
-      message: 'Bölge rotası ve ağ kartı ayarları varsayılana döndürüldü.',
+      message: 'BehvioVPN tüneli kapatıldı ve ağ kartı ayarları varsayılana döndürüldü.',
     };
   }
   return {
