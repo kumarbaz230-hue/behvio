@@ -17,13 +17,26 @@ function getNetShieldDir(): string {
 }
 
 const GAME_SERVERS = [
-  { id: 'val-tr', game: 'Valorant / LoL', region: 'Istanbul (TR)', host: '162.249.79.1' },
-  { id: 'val-eu', game: 'Valorant / LoL', region: 'Frankfurt (EU)', host: '162.249.72.1' },
+  { id: 'val-tr', game: 'Valorant / LoL (TR)', region: 'Istanbul (TR)', host: 'tr.leagueoflegends.com' },
+  { id: 'val-eu', game: 'Valorant / LoL (EU)', region: 'Frankfurt (EU)', host: 'euw.leagueoflegends.com' },
   { id: 'cs2-eu', game: 'CS2 / Steam', region: 'Vienna (EU)', host: '146.66.155.1' },
   { id: 'fn-eu', game: 'Fortnite (AWS)', region: 'Frankfurt (EU)', host: 'dynamodb.eu-central-1.amazonaws.com' },
   { id: 'cf-edge', game: 'Cloudflare Edge', region: 'Nearest PoP', host: '1.1.1.1' },
   { id: 'gg-edge', game: 'Google Edge', region: 'Global PoP', host: '8.8.8.8' },
 ];
+
+async function isNetShieldRunningFast(): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync(
+      'tasklist.exe',
+      ['/FI', 'IMAGENAME eq behvio-netshield.exe', '/NH'],
+      { timeout: 3000, windowsHide: true, encoding: 'utf8' }
+    );
+    return /behvio-netshield\.exe/i.test(stdout);
+  } catch {
+    return false;
+  }
+}
 
 async function pingHost(host: string): Promise<{
   avgMs: number | null;
@@ -96,31 +109,31 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
   let connectionType: NetworkStatusReport['connectionType'] = 'Bilinmiyor';
   let dnsServers: string[] = [];
   const pingSabotageRisk: string[] = [];
-  let dpiActive = false;
 
-  const raw = await runPowerShellUtf8(
-    `
-    $ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true } | Sort-Object LinkSpeed -Descending | Select-Object -First 1
-    $dns = @()
-    if ($ad) {
-      $dns = (Get-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses
-    }
-    $sab = @()
-    if (Get-Process -Name 'OneDrive' -ErrorAction SilentlyContinue) { $sab += 'ONEDRIVE' }
-    if (Get-Process -Name 'TiWorker','UsoClient' -ErrorAction SilentlyContinue) { $sab += 'WINUPDATE' }
-    if (Get-Process -Name 'qbittorrent','utorrent','BitTorrent' -ErrorAction SilentlyContinue) { $sab += 'TORRENT' }
-    $dpi = [bool](Get-Process -Name 'behvio-netshield','goodbyedpi' -ErrorAction SilentlyContinue)
-    [PSCustomObject]@{
-      name = if ($ad) { $ad.InterfaceDescription } else { 'Active Adapter' }
-      alias = if ($ad) { $ad.Name } else { '' }
-      media = if ($ad) { "$($ad.Name) $($ad.InterfaceDescription)" } else { '' }
-      dns = $dns
-      sab = $sab
-      dpi = $dpi
-    } | ConvertTo-Json -Compress
-  `,
-    8000
-  );
+  const [raw, dpiActive] = await Promise.all([
+    runPowerShellUtf8(
+      `
+      $ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true } | Sort-Object LinkSpeed -Descending | Select-Object -First 1
+      $dns = @()
+      if ($ad) {
+        $dns = (Get-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses
+      }
+      $sab = @()
+      if (Get-Process -Name 'OneDrive' -ErrorAction SilentlyContinue) { $sab += 'ONEDRIVE' }
+      if (Get-Process -Name 'TiWorker','UsoClient' -ErrorAction SilentlyContinue) { $sab += 'WINUPDATE' }
+      if (Get-Process -Name 'qbittorrent','utorrent','BitTorrent' -ErrorAction SilentlyContinue) { $sab += 'TORRENT' }
+      [PSCustomObject]@{
+        name = if ($ad) { $ad.InterfaceDescription } else { 'Active Adapter' }
+        alias = if ($ad) { $ad.Name } else { '' }
+        media = if ($ad) { "$($ad.Name) $($ad.InterfaceDescription)" } else { '' }
+        dns = $dns
+        sab = $sab
+      } | ConvertTo-Json -Compress
+    `,
+      8000
+    ),
+    isNetShieldRunningFast(),
+  ]);
 
   try {
     const parsed = JSON.parse(raw || '{}');
@@ -135,8 +148,6 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
 
     if (Array.isArray(parsed.sab)) pingSabotageRisk.push(...parsed.sab);
     else if (typeof parsed.sab === 'string') pingSabotageRisk.push(parsed.sab);
-
-    dpiActive = Boolean(parsed.dpi);
   } catch {
     // ignore
   }
@@ -171,7 +182,7 @@ async function runElevatedScriptFile(scriptContent: string): Promise<boolean> {
       Write-Output 'CANCELLED'
     }
   `;
-  const out = await runPowerShellUtf8(launcher, 30000);
+  const out = await runPowerShellUtf8(launcher, 25000);
   return out.includes('OK');
 }
 
@@ -189,39 +200,29 @@ export async function enableDpiBypass(
   const dirEsc = netDir.replace(/'/g, "''");
 
   const psScript = `
-Get-Process -Name 'behvio-netshield','goodbyedpi' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-sc.exe stop WinDivert1.4 | Out-Null
-sc.exe delete WinDivert1.4 | Out-Null
-Start-Sleep -Milliseconds 250
+$ErrorActionPreference = 'SilentlyContinue'
+Get-Process -Name 'behvio-netshield','goodbyedpi' | Stop-Process -Force
+Start-Sleep -Milliseconds 120
+sc.exe stop WinDivert1.4 2>&1 | Out-Null
+sc.exe delete WinDivert1.4 2>&1 | Out-Null
 Start-Process -FilePath '${exeEsc}' -WorkingDirectory '${dirEsc}' -ArgumentList @('-5','--dns-addr','77.88.8.8','--dns-port','1253','--dnsv6-addr','2a02:6b8::feed:0ff','--dnsv6-port','1253') -WindowStyle Hidden
-Start-Sleep -Milliseconds 600
-Clear-DnsClientCache
+Start-Sleep -Milliseconds 250
+Clear-DnsClientCache | Out-Null
+exit 0
 `;
 
-  const ok = await runElevatedScriptFile(psScript);
-  if (!ok) {
+  await runElevatedScriptFile(psScript);
+  const alive = await isNetShieldRunningFast();
+  if (alive) {
     return {
-      ok: false,
-      message: 'Behvio NetShield başlatılamadı — Windows yönetici (UAC) onayını kabul etmelisin.',
-    };
-  }
-
-  // Verify process is genuinely alive
-  const verify = await runPowerShellUtf8(
-    "if (Get-Process -Name 'behvio-netshield' -ErrorAction SilentlyContinue) { Write-Output 'ALIVE' }",
-    5000
-  );
-  if (!verify.includes('ALIVE')) {
-    return {
-      ok: false,
-      message:
-        'NetShield başlatılamadı. Antivirüs veya Windows Güvenliği sürücüyü engellemiş olabilir.',
+      ok: true,
+      message: 'Behvio NetShield aktif! Filtresiz bağlantı arka planda çalışıyor.',
     };
   }
 
   return {
-    ok: true,
-    message: 'Behvio NetShield aktif! Filtresiz bağlantı arka planda çalışıyor.',
+    ok: false,
+    message: 'Behvio NetShield başlatılamadı — Windows yönetici (UAC) onayını kabul etmelisin.',
   };
 }
 
@@ -229,17 +230,20 @@ export async function disableDpiBypass(
   _interfaceAlias: string
 ): Promise<{ ok: boolean; message: string }> {
   const psScript = `
-Get-Process -Name 'behvio-netshield','goodbyedpi' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 250
-sc.exe stop WinDivert1.4 | Out-Null
-sc.exe delete WinDivert1.4 | Out-Null
-sc.exe stop WinDivert | Out-Null
-sc.exe delete WinDivert | Out-Null
-Clear-DnsClientCache
+$ErrorActionPreference = 'SilentlyContinue'
+Get-Process -Name 'behvio-netshield','goodbyedpi' | Stop-Process -Force
+Start-Sleep -Milliseconds 150
+sc.exe stop WinDivert1.4 2>&1 | Out-Null
+sc.exe delete WinDivert1.4 2>&1 | Out-Null
+sc.exe stop WinDivert 2>&1 | Out-Null
+sc.exe delete WinDivert 2>&1 | Out-Null
+Clear-DnsClientCache | Out-Null
+exit 0
 `;
 
-  const ok = await runElevatedScriptFile(psScript);
-  if (ok) {
+  await runElevatedScriptFile(psScript);
+  const stillRunning = await isNetShieldRunningFast();
+  if (!stillRunning) {
     return {
       ok: true,
       message: 'Behvio NetShield kapatıldı ve ağ bağlantın normal moda döndü.',

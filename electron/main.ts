@@ -161,8 +161,10 @@ async function checkGithubReleaseUpdate(): Promise<{
   sendUpdaterStatus({ state: 'checking', message: 'Güncellemeler kontrol ediliyor...' });
   try {
     const res = await fetch('https://api.github.com/repos/kumarbaz230-hue/behvio/releases/latest', {
+      cache: 'no-store',
       headers: {
         Accept: 'application/vnd.github+json',
+        'Cache-Control': 'no-cache',
         'User-Agent': 'Behvio-Updater',
       },
     });

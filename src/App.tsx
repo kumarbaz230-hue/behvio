@@ -54,8 +54,8 @@ export default function App() {
     if (splash) {
       const t1 = setTimeout(() => {
         splash.classList.add('behvio-splash-exit');
-        setTimeout(() => splash.remove(), 460);
-      }, 950);
+        setTimeout(() => splash.remove(), 440);
+      }, 1300);
       return () => clearTimeout(t1);
     }
   }, []);
@@ -126,8 +126,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadInitial();
-    scanGames();
+    const tInit = setTimeout(() => {
+      loadInitial();
+    }, 350);
+    const tGames = setTimeout(() => {
+      scanGames();
+    }, 1050);
+    return () => {
+      clearTimeout(tInit);
+      clearTimeout(tGames);
+    };
   }, [loadInitial, scanGames]);
 
   // Listen to Electron minimize/blur for Auto Eco-Sleep (0% background overhead)
@@ -160,10 +168,13 @@ export default function App() {
         // ignore transient errors
       }
     };
-    poll();
-    const timer = setInterval(poll, 3000);
+    const startTimer = setTimeout(() => {
+      if (alive) poll();
+    }, 1400);
+    const timer = setInterval(poll, 5000);
     return () => {
       alive = false;
+      clearTimeout(startTimer);
       clearInterval(timer);
     };
   }, [isIdle]);
@@ -297,7 +308,7 @@ export default function App() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18, ease: 'easeOut' }}
+              transition={{ duration: 0.12, ease: 'easeOut' }}
             >
               {activeTab === 'dashboard' && (
                 <Dashboard
