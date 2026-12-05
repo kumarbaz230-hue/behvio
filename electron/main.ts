@@ -1,4 +1,4 @@
-﻿import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron';
+﻿import { app, BrowserWindow, dialog, globalShortcut, ipcMain, net, shell } from 'electron';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -168,45 +168,75 @@ async function checkGithubReleaseUpdate(): Promise<{
 }> {
   sendUpdaterStatus({ state: 'checking', message: 'Güncellemeler kontrol ediliyor...' });
   try {
-    const res = await fetch('https://api.github.com/repos/kumarbaz230-hue/behvio/releases/latest', {
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'Cache-Control': 'no-cache',
-        'User-Agent': 'Behvio-Updater',
-      },
-    });
-    if (!res.ok) {
-      const msg = 'Güncelleme sunucusuna şu an ulaşılamadı.';
-      sendUpdaterStatus({ state: 'error', message: msg });
-      return { ok: false, state: 'error', message: msg };
-    }
-    const release = (await res.json()) as {
-      tag_name?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
-    };
-    const remoteTag = String(release.tag_name || '').trim();
-    const remoteVer = remoteTag.replace(/^v/i, '');
     const currentVer = app.getVersion();
+    let remoteTag = '';
+    let downloadUrl = '';
 
-    const setupAsset = (release.assets || []).find(
-      (a) => typeof a.name === 'string' && /\.exe$/i.test(a.name) && a.browser_download_url
-    );
+    // 1. Primary: Rate-limit-free GitHub web redirect (https://github.com/kumarbaz230-hue/behvio/releases/latest)
+    try {
+      const webRes = await net.fetch('https://github.com/kumarbaz230-hue/behvio/releases/latest', {
+        method: 'HEAD',
+        redirect: 'follow',
+        cache: 'no-store',
+        headers: {
+          'Cache-Control': 'no-cache',
+          'User-Agent': 'Behvio-Updater',
+        },
+      });
+      const match = webRes.url.match(/\/releases\/tag\/([^/?#]+)/i);
+      if (match && match[1]) {
+        remoteTag = decodeURIComponent(match[1]).trim();
+        const verNoV = remoteTag.replace(/^v/i, '');
+        downloadUrl = `https://github.com/kumarbaz230-hue/behvio/releases/download/${remoteTag}/Behvio-Setup-${verNoV}.exe`;
+      }
+    } catch {
+      // fallback below
+    }
 
-    if (remoteVer && isNewerVersion(remoteVer, currentVer) && setupAsset?.browser_download_url) {
+    // 2. Fallback: GitHub REST API
+    if (!remoteTag) {
+      const apiRes = await net.fetch(
+        'https://api.github.com/repos/kumarbaz230-hue/behvio/releases/latest',
+        {
+          cache: 'no-store',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'Cache-Control': 'no-cache',
+            'User-Agent': 'Behvio-Updater',
+          },
+        }
+      );
+      if (!apiRes.ok) {
+        const msg = 'Güncelleme sunucusuna şu an ulaşılamadı.';
+        sendUpdaterStatus({ state: 'error', message: msg });
+        return { ok: false, state: 'error', message: msg };
+      }
+      const release = (await apiRes.json()) as {
+        tag_name?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      };
+      remoteTag = String(release.tag_name || '').trim();
+      const setupAsset = (release.assets || []).find(
+        (a) => typeof a.name === 'string' && /\.exe$/i.test(a.name) && a.browser_download_url
+      );
+      downloadUrl = setupAsset?.browser_download_url || '';
+    }
+
+    const remoteVer = remoteTag.replace(/^v/i, '');
+    if (remoteVer && isNewerVersion(remoteVer, currentVer) && downloadUrl) {
       const msg = `Yeni güncelleme mevcut: v${remoteVer} (Mevcut: v${currentVer})`;
       sendUpdaterStatus({
         state: 'available',
         message: msg,
         version: remoteVer,
-        downloadUrl: setupAsset.browser_download_url,
+        downloadUrl,
       });
       return {
         ok: true,
         state: 'available',
         message: msg,
         version: remoteVer,
-        downloadUrl: setupAsset.browser_download_url,
+        downloadUrl,
       };
     }
 
@@ -240,7 +270,8 @@ async function downloadAndLaunchUpdate(
       percent: 0,
     });
 
-    const res = await fetch(downloadUrl, {
+    const res = await net.fetch(downloadUrl, {
+      redirect: 'follow',
       headers: { 'User-Agent': 'Behvio-Updater' },
     });
     if (!res.ok || !res.body) {
