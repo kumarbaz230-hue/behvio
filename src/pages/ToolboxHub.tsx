@@ -12,6 +12,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { LangCode } from '../i18n/translations';
+import { BehvioRemotePanel } from '../components/BehvioRemotePanel';
 
 interface ToolboxHubProps {
   lang: LangCode;
@@ -152,7 +153,7 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
             Behvio Araç Kutusu (Pro Yardımcılar)
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Reklam Engelleyici, Klavye/Fare Makro, Silinmiş Medya Kurtarma, Hata Çözücü ve AnyDesk tarzı Uzak Masaüstü.
+            Reklam Engelleyici, Klavye/Fare Makro, Silinmiş Medya Kurtarma, Hata Çözücü ve Behvio Uzaktan Bağlantı.
           </p>
         </div>
       </div>
@@ -165,7 +166,7 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
             ['macro', 'Makro Stüdyosu', MousePointerClick],
             ['recovery', 'Dosya Kurtarma', ImagePlus],
             ['fixer', 'Hata Çözücü', Stethoscope],
-            ['remote', 'Uzak Masaüstü (AnyDesk)', MonitorSmartphone],
+            ['remote', 'Behvio Uzaktan Bağlantı', MonitorSmartphone],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
@@ -397,31 +398,8 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
         </div>
       )}
 
-      {/* 5. Remote Desktop (RustDesk) */}
-      {subTab === 'remote' && (
-        <div className="glass-card rounded-2xl p-6 space-y-4">
-          <h2 className="text-base font-black text-white">AnyDesk Tarzı Uzak Masaüstü (RustDesk Açık Kaynak)</h2>
-          <p className="text-xs text-slate-400">
-            Açık kaynaklı RustDesk motorunu doğrudan Behvio içinden başlatarak ID/şifre ile başka bir PC&apos;ye bağlanabilir veya kendi PC&apos;ne erişim verebilirsin.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <input
-              type="text"
-              value={remoteId}
-              onChange={(e) => setRemoteId(e.target.value)}
-              placeholder="Bağlanılacak ID (boş bırakırsan kendi ID/Şifren açılır)"
-              className="flex-1 min-w-[240px] px-4 py-2.5 rounded-xl text-xs bg-[#0a0e18] border border-white/10 text-white"
-            />
-            <button
-              onClick={handleLaunchRemote}
-              disabled={remoteBusy}
-              className="px-6 py-2.5 rounded-xl text-xs font-black bg-violet-600 hover:bg-violet-500 text-white cursor-pointer disabled:opacity-50"
-            >
-              {remoteBusy ? 'Başlatılıyor...' : remoteId.trim() ? 'ID ile Bağlan' : 'Uzak Masaüstünü Başlat'}
-            </button>
-          </div>
-        </div>
-      )}
+      {/* 5. Behvio Uzaktan Bağlantı */}
+      {subTab === 'remote' && <BehvioRemotePanel onNotify={onNotify} />}
     </div>
   );
 };

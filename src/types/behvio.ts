@@ -593,6 +593,13 @@ export interface BehvioBridge {
     ) => Promise<{ ok: boolean; message: string }>;
     launchRemote: (connectId?: string) => Promise<{ ok: boolean; message: string }>;
   };
+  remote: {
+    getIdentity: () => Promise<{ id: string; password: string }>;
+    regenPassword: () => Promise<{ id: string; password: string }>;
+    getSourceId: () => Promise<string | null>;
+    injectInput: (line: string) => Promise<void>;
+    stopInput: () => Promise<void>;
+  };
 }
 
 declare global {

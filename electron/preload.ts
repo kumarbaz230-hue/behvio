@@ -190,6 +190,13 @@ const behvioApi = {
     runRepair: (repairId: string) => ipcRenderer.invoke('toolbox:runRepair', repairId),
     launchRemote: (connectId?: string) => ipcRenderer.invoke('toolbox:launchRemote', connectId),
   },
+  remote: {
+    getIdentity: () => ipcRenderer.invoke('remote:getIdentity'),
+    regenPassword: () => ipcRenderer.invoke('remote:regenPassword'),
+    getSourceId: () => ipcRenderer.invoke('remote:getSourceId'),
+    injectInput: (line: string) => ipcRenderer.invoke('remote:injectInput', line),
+    stopInput: () => ipcRenderer.invoke('remote:stopInput'),
+  },
 };
 
 contextBridge.exposeInMainWorld('behvio', behvioApi);

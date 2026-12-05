@@ -52,6 +52,13 @@ import {
   stopHudOverlay,
 } from './services/framegen';
 import {
+  getDesktopSourceId,
+  getRemoteIdentity,
+  injectRemoteInput,
+  regenerateRemotePassword,
+  stopRemoteInput,
+} from './services/remote';
+import {
   getAdBlockStatus,
   getMacroStatus,
   launchRemoteDesktop,
@@ -173,6 +180,7 @@ function safeSendToMain(channel: string, ...args: unknown[]) {
     mainWindow = null;
     stopHudOverlay();
     stopWallpaper();
+    stopRemoteInput();
     shutdownOptimizer();
   });
 
@@ -406,13 +414,11 @@ async function downloadAndLaunchUpdate(
       ws.end();
     });
 
-    // Stop helper binaries & exit Behvio cleanly BEFORE launching the installer so NSIS never hits locked files
+    // Stop helper binaries & exit Behvio cleanly, then launch installer reliably via PowerShell
+    const psCmd = `Start-Sleep -Milliseconds 1200; Get-Process -Name 'Behvio','Magpie','PresentMon','behvio-netshield','tun2socks','warp-plus' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 600; Start-Process -FilePath '${outPath.replace(/'/g, "''")}'`;
     spawn(
-      'cmd.exe',
-      [
-        '/c',
-        `taskkill /F /IM Magpie.exe /T >nul 2>&1 & taskkill /F /IM PresentMon.exe /T >nul 2>&1 & taskkill /F /IM behvio-netshield.exe /T >nul 2>&1 & taskkill /F /IM tun2socks.exe /T >nul 2>&1 & taskkill /F /IM warp-plus.exe /T >nul 2>&1 & timeout /t 2 /nobreak >nul & start "" "${outPath}"`,
-      ],
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', psCmd],
       { detached: true, stdio: 'ignore', windowsHide: true }
     ).unref();
     setTimeout(() => {
@@ -689,6 +695,13 @@ ipcMain.handle('toolbox:runRepair', async (_e, repairId) => runErrorRepair(repai
 ipcMain.handle('toolbox:launchRemote', async (_e, connectId?: string) =>
   launchRemoteDesktop(connectId)
 );
+
+// Behvio Native Remote Desktop (WebRTC + Win32 Input)
+ipcMain.handle('remote:getIdentity', async () => getRemoteIdentity());
+ipcMain.handle('remote:regenPassword', async () => regenerateRemotePassword());
+ipcMain.handle('remote:getSourceId', async () => getDesktopSourceId());
+ipcMain.handle('remote:injectInput', async (_e, line: string) => injectRemoteInput(line));
+ipcMain.handle('remote:stopInput', async () => stopRemoteInput());
 
 // Auto-Patch Engine & Community Turkish Patch Catalog
 ipcMain.handle('autopatch:scan', async () => {
