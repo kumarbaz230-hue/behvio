@@ -127,19 +127,29 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 
-  mainWindow.on('minimize', () => mainWindow?.webContents.send('window:idle', true));
-  mainWindow.on('restore', () => mainWindow?.webContents.send('window:idle', false));
-  mainWindow.on('blur', () => mainWindow?.webContents.send('window:idle', true));
-  mainWindow.on('focus', () => mainWindow?.webContents.send('window:idle', false));
+function safeSendToMain(channel: string, ...args: unknown[]) {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send(channel, ...args);
+    }
+  } catch {
+    // ignore destroyed window sends during shutdown/update
+  }
+}
+
+  mainWindow.on('minimize', () => safeSendToMain('window:idle', true));
+  mainWindow.on('restore', () => safeSendToMain('window:idle', false));
+  mainWindow.on('blur', () => safeSendToMain('window:idle', true));
+  mainWindow.on('focus', () => safeSendToMain('window:idle', false));
 
   setFrameGenMetricsListener((metrics) => {
-    mainWindow?.webContents.send('framegen:metrics', metrics);
+    safeSendToMain('framegen:metrics', metrics);
   });
 
   mainWindow.on('closed', () => {
+    mainWindow = null;
     stopHudOverlay();
     shutdownOptimizer();
-    mainWindow = null;
   });
 }
 
@@ -331,8 +341,14 @@ async function downloadAndLaunchUpdate(
       { detached: true, stdio: 'ignore', windowsHide: true }
     ).unref();
     setTimeout(() => {
-      stopHudOverlay();
-      shutdownOptimizer();
+      setFrameGenMetricsListener(() => {});
+      mainWindow = null;
+      try {
+        stopHudOverlay();
+      } catch {}
+      try {
+        shutdownOptimizer();
+      } catch {}
       app.exit(0);
     }, 100);
     return { ok: true, message: 'Uygulama kapatılıyor ve yeni sürüm kurulumu başlatılıyor...' };
