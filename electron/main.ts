@@ -323,9 +323,18 @@ async function downloadAndLaunchUpdate(
       ws.end();
     });
 
-    spawn(outPath, [], { detached: true, stdio: 'ignore' }).unref();
-    setTimeout(() => app.quit(), 400);
-    return { ok: true, message: 'Kurulum başlatılıyor...' };
+    // Exit Behvio cleanly BEFORE launching the installer so NSIS never hits a locked Behvio.exe
+    spawn(
+      'cmd.exe',
+      ['/c', `timeout /t 2 /nobreak >nul & start "" "${outPath}"`],
+      { detached: true, stdio: 'ignore', windowsHide: true }
+    ).unref();
+    setTimeout(() => {
+      stopHudOverlay();
+      shutdownOptimizer();
+      app.exit(0);
+    }, 100);
+    return { ok: true, message: 'Uygulama kapatılıyor ve yeni sürüm kurulumu başlatılıyor...' };
   } catch (err) {
     const msg = `Güncelleme hatası: ${err instanceof Error ? err.message : String(err)}`;
     sendUpdaterStatus({ state: 'error', message: msg });
