@@ -336,3 +336,23 @@ export interface CommunityPatchRepo {
   hasAntiCheat?: boolean;
   isInstalledBackup?: boolean;
 }
+
+export interface CommunityWallpaperItem {
+  id: string;
+  title: string;
+  category: string;
+  folderName: string;
+  baseUrl: string;
+  coverUrl: string;
+  liveUrl: string;
+}
+
+export interface WallpaperState {
+  active: boolean;
+  title: string | null;
+  sourcePath: string | null;
+  kind: 'video' | 'gif' | 'web' | null;
+  muted: boolean;
+  autoPauseOnGame: boolean;
+  pausedByGame: boolean;
+}

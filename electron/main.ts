@@ -52,6 +52,14 @@ import {
   stopHudOverlay,
 } from './services/framegen';
 import {
+  applyCommunityWallpaper,
+  fetchCommunityWallpapers,
+  getWallpaperState,
+  pickAndApplyLocalWallpaper,
+  setWallpaperSettings,
+  stopWallpaper,
+} from './services/wallpaper';
+import {
   applyProGamingBundle,
   cleanJunkCategories,
   getGamingTweaks,
@@ -149,6 +157,7 @@ function safeSendToMain(channel: string, ...args: unknown[]) {
   mainWindow.on('closed', () => {
     mainWindow = null;
     stopHudOverlay();
+    stopWallpaper();
     shutdownOptimizer();
   });
 }
@@ -579,6 +588,16 @@ ipcMain.handle('network:resetRoute', async (_e, interfaceAlias: string) =>
 );
 ipcMain.handle('network:pickWgConf', async () => pickWireGuardConf(mainWindow));
 ipcMain.handle('network:flushDns', async () => flushDnsCache());
+
+// Live Wallpaper Studio (WorkerW Desktop Engine + Taiizor/Store Community Catalog)
+ipcMain.handle('wallpaper:fetchCommunity', async (_e, force = false) =>
+  fetchCommunityWallpapers(force)
+);
+ipcMain.handle('wallpaper:getState', async () => getWallpaperState());
+ipcMain.handle('wallpaper:applyCommunity', async (_e, item) => applyCommunityWallpaper(item));
+ipcMain.handle('wallpaper:pickLocal', async () => pickAndApplyLocalWallpaper(mainWindow));
+ipcMain.handle('wallpaper:setSettings', async (_e, opts) => setWallpaperSettings(opts));
+ipcMain.handle('wallpaper:stop', async () => stopWallpaper());
 
 // Auto-Patch Engine & Community Turkish Patch Catalog
 ipcMain.handle('autopatch:scan', async () => {

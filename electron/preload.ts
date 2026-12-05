@@ -165,6 +165,15 @@ const behvioApi = {
     installLocalPatch: (targetDir: string, gameName: string) =>
       ipcRenderer.invoke('autopatch:installLocalPatch', targetDir, gameName),
   },
+  wallpaper: {
+    fetchCommunity: (force = false) => ipcRenderer.invoke('wallpaper:fetchCommunity', force),
+    getState: () => ipcRenderer.invoke('wallpaper:getState'),
+    applyCommunity: (item: unknown) => ipcRenderer.invoke('wallpaper:applyCommunity', item),
+    pickLocal: () => ipcRenderer.invoke('wallpaper:pickLocal'),
+    setSettings: (opts: { muted?: boolean; autoPauseOnGame?: boolean }) =>
+      ipcRenderer.invoke('wallpaper:setSettings', opts),
+    stop: () => ipcRenderer.invoke('wallpaper:stop'),
+  },
 };
 
 contextBridge.exposeInMainWorld('behvio', behvioApi);

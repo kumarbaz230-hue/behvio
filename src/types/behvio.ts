@@ -337,12 +337,33 @@ export interface CommunityPatchRepo {
   isInstalledBackup?: boolean;
 }
 
+export interface CommunityWallpaperItem {
+  id: string;
+  title: string;
+  category: string;
+  folderName: string;
+  baseUrl: string;
+  coverUrl: string;
+  liveUrl: string;
+}
+
+export interface WallpaperState {
+  active: boolean;
+  title: string | null;
+  sourcePath: string | null;
+  kind: 'video' | 'gif' | 'web' | null;
+  muted: boolean;
+  autoPauseOnGame: boolean;
+  pausedByGame: boolean;
+}
+
 export type NavTab =
   | 'dashboard'
   | 'hardware'
   | 'games'
   | 'upscaler'
   | 'framegen'
+  | 'wallpaper'
   | 'patchhub'
   | 'optimizer'
   | 'uninstaller'
@@ -513,6 +534,21 @@ export interface BehvioBridge {
       gameName: string
     ) => Promise<{ ok: boolean; message: string; patchId?: number }>;
     uninstallCommunityPatch: (patchId: number) => Promise<{ ok: boolean; message: string }>;
+  };
+  wallpaper: {
+    fetchCommunity: (force?: boolean) => Promise<{
+      ok: boolean;
+      items: CommunityWallpaperItem[];
+      categories: string[];
+      message?: string;
+    }>;
+    getState: () => Promise<WallpaperState>;
+    applyCommunity: (
+      item: CommunityWallpaperItem
+    ) => Promise<{ ok: boolean; message: string; state: WallpaperState }>;
+    pickLocal: () => Promise<{ ok: boolean; message: string; state: WallpaperState }>;
+    setSettings: (opts: { muted?: boolean; autoPauseOnGame?: boolean }) => Promise<WallpaperState>;
+    stop: () => Promise<WallpaperState>;
   };
 }
 

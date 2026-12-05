@@ -1,6 +1,6 @@
 {
   "name": "behvio",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Behvio — PC Gaming Performance, Patch Hub, Upscaler & Network Studio",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -50,6 +50,7 @@
     ],
     "win": {
       "icon": "build/icon.ico",
+      "requestedExecutionLevel": "requireAdministrator",
       "target": [
         {
           "target": "nsis",
