@@ -112,6 +112,10 @@ const behvioApi = {
       ipcRenderer.invoke('network:enableDpiBypass', interfaceAlias),
     disableDpiBypass: (interfaceAlias: string) =>
       ipcRenderer.invoke('network:disableDpiBypass', interfaceAlias),
+    enableStabilizer: (interfaceAlias: string) =>
+      ipcRenderer.invoke('network:enableStabilizer', interfaceAlias),
+    disableStabilizer: (interfaceAlias: string) =>
+      ipcRenderer.invoke('network:disableStabilizer', interfaceAlias),
     flushDns: () => ipcRenderer.invoke('network:flushDns'),
   },
   autopatch: {

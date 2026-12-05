@@ -196,6 +196,7 @@ export interface NetworkStatusReport {
   dnsServers: string[];
   pingSabotageRisk: string[];
   dpiActive: boolean;
+  stabilizerActive: boolean;
 }
 
 export interface FrameGenEnvironment {
@@ -423,6 +424,8 @@ export interface BehvioBridge {
     getStatus: () => Promise<NetworkStatusReport>;
     enableDpiBypass: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
     disableDpiBypass: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
+    enableStabilizer: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
+    disableStabilizer: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
     flushDns: () => Promise<{ ok: boolean; message: string }>;
   };
   autopatch: {

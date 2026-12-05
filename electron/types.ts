@@ -196,6 +196,7 @@ export interface NetworkStatusReport {
   dnsServers: string[];
   pingSabotageRisk: string[];
   dpiActive: boolean;
+  stabilizerActive: boolean;
 }
 
 export interface FrameGenEnvironment {

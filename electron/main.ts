@@ -33,7 +33,9 @@ import {
 } from './services/booster';
 import {
   disableDpiBypass,
+  disablePingStabilizer,
   enableDpiBypass,
+  enablePingStabilizer,
   flushDnsCache,
   getNetworkStatus,
   pingGameServers,
@@ -95,6 +97,7 @@ function createWindow() {
     minWidth: 1080,
     minHeight: 700,
     frame: false,
+    show: false,
     backgroundColor: '#06080f',
     title: 'Behvio — PC Gaming Performance Studio',
     icon,
@@ -103,6 +106,11 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+    mainWindow?.focus();
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -459,7 +467,7 @@ ipcMain.handle('booster:lowerPriority', async (_e, processName: string) =>
 );
 ipcMain.handle('booster:scanCrashes', async () => scanCrashDetective());
 
-// Network & Ping + 1-Click Unfiltered Mode (DPI Bypass + DoH)
+// Network & Ping + Behvio NetShield + Ping/Jitter Stabilizer
 ipcMain.handle('network:pingServers', async () => pingGameServers());
 ipcMain.handle('network:getStatus', async () => getNetworkStatus());
 ipcMain.handle('network:enableDpiBypass', async (_e, interfaceAlias: string) =>
@@ -467,6 +475,12 @@ ipcMain.handle('network:enableDpiBypass', async (_e, interfaceAlias: string) =>
 );
 ipcMain.handle('network:disableDpiBypass', async (_e, interfaceAlias: string) =>
   disableDpiBypass(interfaceAlias)
+);
+ipcMain.handle('network:enableStabilizer', async (_e, interfaceAlias: string) =>
+  enablePingStabilizer(interfaceAlias)
+);
+ipcMain.handle('network:disableStabilizer', async (_e, interfaceAlias: string) =>
+  disablePingStabilizer(interfaceAlias)
 );
 ipcMain.handle('network:flushDns', async () => flushDnsCache());
 

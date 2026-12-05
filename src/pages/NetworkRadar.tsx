@@ -10,6 +10,7 @@ import {
   Radio,
   Zap,
   Trash2,
+  Gauge,
 } from 'lucide-react';
 import { NetworkStatusReport, ServerPingResult } from '../types/behvio';
 import { TranslationDict } from '../i18n/translations';
@@ -24,6 +25,7 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
   const [status, setStatus] = useState<NetworkStatusReport | null>(null);
   const [testing, setTesting] = useState(false);
   const [togglingDpi, setTogglingDpi] = useState(false);
+  const [togglingStab, setTogglingStab] = useState(false);
 
   const runFullTest = async () => {
     setTesting(true);
@@ -58,6 +60,21 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
     }
   };
 
+  const handleToggleStabilizer = async () => {
+    setTogglingStab(true);
+    try {
+      const isCurrentlyActive = Boolean(status?.stabilizerActive);
+      const res = isCurrentlyActive
+        ? await window.behvio.network.disableStabilizer(status?.interfaceAlias || '')
+        : await window.behvio.network.enableStabilizer(status?.interfaceAlias || '');
+      onNotify(res.message, res.ok ? 'success' : 'error');
+      const refreshed = await window.behvio.network.getStatus();
+      setStatus(refreshed);
+    } finally {
+      setTogglingStab(false);
+    }
+  };
+
   const handleFlushDns = async () => {
     const res = await window.behvio.network.flushDns();
     onNotify(res.message, res.ok ? 'success' : 'error');
@@ -77,6 +94,7 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
   };
 
   const dpiActive = Boolean(status?.dpiActive);
+  const stabActive = Boolean(status?.stabilizerActive);
 
   return (
     <div className="space-y-5 pb-6">
@@ -86,7 +104,9 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
             <Wifi className="w-5 h-5 text-cyan-400" />
             {t.network.title}
           </h1>
-          <p className="text-xs text-slate-400 mt-1">{t.network.subtitle}</p>
+          <p className="text-xs text-slate-400 mt-1">
+            TR / Avrupa oyun sunucuları canlı ping radarı, Ping &amp; Jitter Sabitleyici ve Behvio NetShield
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -107,9 +127,9 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
         </div>
       </div>
 
-      {/* Adapter Guard + 1-Click Unfiltered Mode (DPI Bypass) */}
+      {/* Adapter Guard + Ping Stabilizer + NetShield */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-5 glass-card rounded-2xl p-5 space-y-3">
+        <div className="lg:col-span-4 glass-card rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <Radio className="w-4 h-4 text-cyan-400" /> {t.network.guardTitle}
@@ -151,10 +171,47 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
               {t.network.guardClean}
             </div>
           )}
+
+          {/* 1-Click Ping & Jitter Stabilizer */}
+          <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                <Gauge className="w-4 h-4 text-emerald-400" />
+                <span>Ping &amp; Jitter Sabitleyici</span>
+              </div>
+              <span
+                className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                  stabActive
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-white/[0.06] text-slate-400 border-white/10'
+                }`}
+              >
+                {stabActive ? 'AKTİF' : 'KAPALI'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              TCP Nagle gecikmesini, Windows ağ kısıtlamasını ve RSC paket birikmesini kapatarak ani ping sıçramalarını (jitter) dengeler.
+            </p>
+            <button
+              onClick={handleToggleStabilizer}
+              disabled={togglingStab}
+              className={`w-full py-2 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                stabActive
+                  ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/35'
+                  : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/35'
+              }`}
+            >
+              {togglingStab
+                ? 'Uygulanıyor...'
+                : stabActive
+                ? 'Sabitleyiciyi Kapat'
+                : 'Ping Sabitleyiciyi Aç'}
+            </button>
+          </div>
         </div>
 
         {/* 1-Click Unfiltered Internet (Behvio NetShield) */}
-        <div className="lg:col-span-7 glass-card-glow rounded-2xl p-5 flex flex-col justify-between gap-4">
+        <div className="lg:col-span-8 glass-card-glow rounded-2xl p-5 flex flex-col justify-between gap-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
@@ -237,7 +294,7 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
       <div className="glass-card rounded-2xl p-5">
         <h3 className="text-sm font-bold text-white flex items-center gap-2 mb-4">
           <Activity className="w-4 h-4 text-emerald-400" />
-          {t.network.pingGridTitle}
+          {t.network.pingGridTitle} (TR &amp; Avrupa Bölgeleri)
         </h3>
 
         {pings.length === 0 ? (

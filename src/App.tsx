@@ -52,11 +52,19 @@ export default function App() {
   useEffect(() => {
     const splash = document.getElementById('behvio-boot-splash');
     if (splash) {
-      const t1 = setTimeout(() => {
-        splash.classList.add('behvio-splash-exit');
-        setTimeout(() => splash.remove(), 440);
-      }, 1300);
-      return () => clearTimeout(t1);
+      let t1: ReturnType<typeof setTimeout> | undefined;
+      let t2: ReturnType<typeof setTimeout> | undefined;
+      const raf = requestAnimationFrame(() => {
+        t1 = setTimeout(() => {
+          splash.classList.add('behvio-splash-exit');
+          t2 = setTimeout(() => splash.remove(), 460);
+        }, 1550);
+      });
+      return () => {
+        cancelAnimationFrame(raf);
+        if (t1) clearTimeout(t1);
+        if (t2) clearTimeout(t2);
+      };
     }
   }, []);
 
@@ -128,10 +136,10 @@ export default function App() {
   useEffect(() => {
     const tInit = setTimeout(() => {
       loadInitial();
-    }, 350);
+    }, 600);
     const tGames = setTimeout(() => {
       scanGames();
-    }, 1050);
+    }, 1700);
     return () => {
       clearTimeout(tInit);
       clearTimeout(tGames);
