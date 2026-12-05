@@ -10,8 +10,10 @@ import {
   FolderOpen,
 } from 'lucide-react';
 import { AutoPatchGameItem, CommunityPatchRepo } from '../types/behvio';
+import { LangCode, tx } from '../i18n/translations';
 
 interface PatchHubProps {
+  lang: LangCode;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -23,7 +25,7 @@ const PATCH_LANGS = [
   { code: 'ru', label: 'Русский (RU)' },
 ];
 
-export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
+export const PatchHub: React.FC<PatchHubProps> = ({ lang, onNotify }) => {
   const [targetLang, setTargetLang] = useState('tr');
   const [patchGames, setPatchGames] = useState<AutoPatchGameItem[]>([]);
   const [scanningPatches, setScanningPatches] = useState(true);
@@ -61,7 +63,6 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
 
   const handleInstallPatch = async (g: AutoPatchGameItem) => {
     setBusyPatchId(g.gameId);
-    onNotify(`${g.gameName} için sıfır gecikmeli oyun içi yama kuruluyor...`, 'info');
     try {
       const res = await window.behvio.autopatch.install(
         g.installPath,
@@ -89,7 +90,6 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
 
   const handleInstallCommunityPatch = async (repo: CommunityPatchRepo) => {
     setBusyCommunityId(repo.id);
-    onNotify(`${repo.name} yaması indiriliyor ve oyun klasörüne kuruluyor...`, 'info');
     try {
       const res = await window.behvio.autopatch.installCommunityPatch(
         repo.id,
@@ -118,15 +118,26 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
 
   return (
     <div className="space-y-5 pb-6">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-2 border-b border-white/[0.06]">
         <div>
           <h1 className="text-xl font-black text-white flex items-center gap-2.5">
             <FileCode2 className="w-5 h-5 text-violet-400" />
-            Behvio Yama Merkezi (Otomatik Kurulum & Katalog)
+            {tx(lang, {
+              tr: 'Behvio Yama Merkezi (Otomatik Kurulum & Katalog)',
+              en: 'Behvio Patch Hub (Auto-Installer & Catalog)',
+              de: 'Behvio Patch-Center (Auto-Installer & Katalog)',
+              es: 'Centro de Parches Behvio (Auto-Instalador y Catálogo)',
+              ru: 'Центр патчей Behvio (Авто-установка и Каталог)',
+            })}
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Uyumlu oyunlara sıfır gecikmeli otomatik Türkçe yama kurar veya katalogdan indirip orijinalleri yedekleyerek yükler
+            {tx(lang, {
+              tr: 'Uyumlu oyunlara otomatik dil yaması kurar veya katalogdan indirip orijinalleri yedekleyerek yükler',
+              en: 'Installs automatic in-game language patches or downloads community patches with automatic file backup',
+              de: 'Installiert automatische Sprach-Patches oder lädt Katalog-Patches inklusive Backup herunter',
+              es: 'Instala parches automáticos de idioma o descarga parches del catálogo con copia de seguridad',
+              ru: 'Устанавливает автоматические языковые патчи или скачивает переводы из каталога с резервной копией',
+            })}
           </p>
         </div>
 
@@ -138,7 +149,7 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
           >
             {PATCH_LANGS.map((l) => (
               <option key={l.code} value={l.code}>
-                Yama Dili: {l.label}
+                {l.label}
               </option>
             ))}
           </select>
@@ -149,44 +160,69 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-violet-500/20 hover:bg-violet-500/30 text-violet-200 border border-violet-500/30 transition cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${scanningPatches ? 'animate-spin' : ''}`} />
-            <span>Oyunları Tara</span>
+            <span>
+              {tx(lang, {
+                tr: 'Oyunları Tara',
+                en: 'Scan Games',
+                de: 'Spiele scannen',
+                es: 'Escanear Juegos',
+                ru: 'Сканировать игры',
+              })}
+            </span>
           </button>
         </div>
       </div>
 
-      {/* Anti-Cheat & Backup Safety Banner */}
+      {/* Backup Banner */}
       <div className="rounded-2xl p-3.5 bg-gradient-to-r from-emerald-500/10 via-cyan-500/10 to-violet-500/10 border border-emerald-500/25 flex items-center gap-3 text-xs text-slate-300">
         <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
         <span>
-          <strong className="text-white">Tam Yedekleme & Anti-Cheat Kalkanı:</strong> Her yama kurulumundan önce üzerine
-          yazılan dosyalar <code className="text-cyan-300">D:\Behvio\backups</code> altına yedeklenir; tek tıkla
-          orijinal oyuna dönebilirsin. Anti-Cheat korumalı multiplayer oyunlar ban riskine karşı kilitlidir.
+          {tx(lang, {
+            tr: 'Tam Yedekleme Koruması: Her yama kurulumundan önce değişen dosyalar otomatik yedeklenir; dilediğin an tek tıkla orijinale dönebilirsin.',
+            en: 'Full Backup Protection: Overwritten files are backed up automatically before every patch so you can restore anytime with 1 click.',
+            de: 'Voller Backup-Schutz: Vor jeder Patch-Installation werden Originaldateien automatisch gesichert.',
+            es: 'Protección de Copia Completa: Los archivos originales se respaldan antes de instalar cualquier parche.',
+            ru: 'Полная защита: Оригинальные файлы автоматически сохраняются перед установкой любого патча.',
+          })}
         </span>
       </div>
 
-      {/* Section 1: Automatic Direct In-Game Patcher (Mono & IL2CPP) */}
+      {/* Section 1: Mono & IL2CPP Auto Patcher */}
       <div className="glass-card rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
           <div>
             <h2 className="text-sm font-black text-white">
-              Otomatik Oyun İçi Çeviri Yaması ({patchGames.length} Uyumlu Oyun)
+              {tx(lang, {
+                tr: `Otomatik Oyun İçi Çeviri Yaması (${patchGames.length})`,
+                en: `Automatic In-Game Translation Patcher (${patchGames.length})`,
+                de: `Automatischer In-Game-Übersetzungspatcher (${patchGames.length})`,
+                es: `Parche de Traducción Automática (${patchGames.length})`,
+                ru: `Автоматический переводчик в игре (${patchGames.length})`,
+              })}
             </h2>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Bilgisayarında tespit edilen Mono &amp; IL2CPP oyunlarının kendi yazı motoruna doğrudan entegre olur (sıfır FPS kaybı).
+              {tx(lang, {
+                tr: 'Mono & IL2CPP tabanlı oyunların yazı motoruna doğrudan entegre olur.',
+                en: 'Integrates directly into Mono & IL2CPP game text engines with zero FPS loss.',
+                de: 'Integriert sich direkt in Mono- & IL2CPP-Spiele ohne FPS-Verlust.',
+                es: 'Se integra directamente en motores Mono e IL2CPP sin pérdida de FPS.',
+                ru: 'Интегрируется напрямую в движок игр Mono и IL2CPP без потери FPS.',
+              })}
             </p>
           </div>
         </div>
 
         {scanningPatches ? (
-          <div className="text-xs text-slate-400 py-6 text-center">
-            Bilgisayarındaki uyumlu oyunlar taranıyor...
-          </div>
+          <div className="text-xs text-slate-400 py-6 text-center">...</div>
         ) : patchGames.length === 0 ? (
           <div className="text-xs text-slate-400 py-6 text-center">
-            Bu motorla eşleşen tek kişilik oyun bulunamadı — diğer oyunların yamaları için aşağıdaki{' '}
-            <strong className="text-white">Behvio Türkçe Yama Kataloğu</strong>&apos;nu veya{' '}
-            <strong className="text-white">Oyunlarım</strong> sekmesindeki <code className="text-cyan-300">.zip/.rar/.7z</code>{' '}
-            kurucusunu kullanabilirsin.
+            {tx(lang, {
+              tr: 'Uyumlu Mono/IL2CPP oyunu bulunamadı — diğer oyunların yamaları için aşağıdaki Yama Kataloğunu kullanabilirsin.',
+              en: 'No Mono/IL2CPP games found — use the Patch Catalog below for other games.',
+              de: 'Keine Mono/IL2CPP-Spiele gefunden — nutze den Patch-Katalog unten für andere Spiele.',
+              es: 'No se encontraron juegos Mono/IL2CPP — usa el Catálogo de Parches abajo.',
+              ru: 'Игры на Mono/IL2CPP не найдены — используйте Каталог патчей ниже.',
+            })}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
@@ -217,11 +253,11 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
                     <div className="absolute top-2.5 right-2.5">
                       {g.patchInstalled ? (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/25 text-emerald-200 border border-emerald-400/40">
-                          Yama Kurulu ({g.targetLang.toUpperCase()})
+                          {g.targetLang.toUpperCase()}
                         </span>
                       ) : (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-violet-500/25 text-violet-200 border border-violet-400/40">
-                          {g.engineType === 'Unity-IL2CPP' ? 'IL2CPP Uyumlu' : 'Mono Uyumlu'}
+                          {g.engineType === 'Unity-IL2CPP' ? 'IL2CPP' : 'Mono'}
                         </span>
                       )}
                     </div>
@@ -238,7 +274,17 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
                         className="flex-1 py-2 rounded-lg text-[11px] font-bold bg-rose-500/18 hover:bg-rose-500/28 text-rose-200 border border-rose-500/35 flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>{isBusy ? 'Kaldırılıyor...' : 'Yamayı Kaldır'}</span>
+                        <span>
+                          {isBusy
+                            ? '...'
+                            : tx(lang, {
+                                tr: 'Yamayı Kaldır',
+                                en: 'Remove Patch',
+                                de: 'Patch entfernen',
+                                es: 'Quitar Parche',
+                                ru: 'Удалить патч',
+                              })}
+                        </span>
                       </button>
                     ) : (
                       <button
@@ -247,13 +293,22 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
                         className="flex-1 py-2 rounded-lg text-[11px] font-bold bg-gradient-to-r from-violet-600/85 to-cyan-600/85 hover:from-violet-500 hover:to-cyan-500 text-white flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40"
                       >
                         <Download className="w-3.5 h-3.5" />
-                        <span>{isBusy ? 'Kuruluyor...' : 'Otomatik Yama Kur'}</span>
+                        <span>
+                          {isBusy
+                            ? '...'
+                            : tx(lang, {
+                                tr: 'Otomatik Yama Kur',
+                                en: 'Install Auto-Patch',
+                                de: 'Auto-Patch installieren',
+                                es: 'Instalar Auto-Parche',
+                                ru: 'Установить авто-патч',
+                              })}
+                        </span>
                       </button>
                     )}
 
                     <button
                       onClick={() => window.behvio.shell.openPath(g.installPath)}
-                      title="Oyun Klasörünü Aç"
                       className="p-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-300 border border-white/[0.08] cursor-pointer"
                     >
                       <FolderOpen className="w-3.5 h-3.5" />
@@ -266,15 +321,27 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
         )}
       </div>
 
-      {/* Section 2: Direct In-App Turkish Patch Catalog */}
+      {/* Section 2: Patch Catalog */}
       <div className="glass-card rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
           <div>
             <h2 className="text-sm font-black text-white">
-              Behvio Türkçe Yama Kataloğu (Doğrudan İndir & Otomatik Kur)
+              {tx(lang, {
+                tr: 'Behvio Yama Kataloğu (Doğrudan İndir & Otomatik Kur)',
+                en: 'Behvio Patch Catalog (Direct Download & Auto-Install)',
+                de: 'Behvio Patch-Katalog (Direkt-Download & Auto-Setup)',
+                es: 'Catálogo de Parches Behvio (Descarga e Instalación Directa)',
+                ru: 'Каталог патчей Behvio (Скачивание и Авто-установка)',
+              })}
             </h2>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Oyun adını yaz — doğrudan .zip/.rar/.7z paketini indirir, orijinalleri yedekler ve oyun klasörüne kurar
+              {tx(lang, {
+                tr: 'Oyun adını yaz — yama paketini indirir, orijinalleri yedekler ve oyun klasörüne kurar',
+                en: 'Search by game title — downloads the archive, backs up originals, and extracts into the game folder',
+                de: 'Spielnamen eingeben — lädt das Archiv herunter, sichert Originale und installiert automatisch',
+                es: 'Escribe el nombre del juego — descarga el parche y lo instala en la carpeta del juego',
+                ru: 'Введите название игры — скачивает архив и устанавливает прямо в папку с игрой',
+              })}
             </p>
           </div>
 
@@ -285,7 +352,13 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
                 value={patchSearch}
                 onChange={(e) => setPatchSearch(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSearchCommunity()}
-                placeholder="Oyun adı yaz (ör. RDR2, Witcher, GTA)..."
+                placeholder={tx(lang, {
+                  tr: 'Oyun adı yaz (ör. RDR2, Witcher, GTA)...',
+                  en: 'Search game (e.g. RDR2, Witcher, GTA)...',
+                  de: 'Spiel suchen (z. B. RDR2, Witcher)...',
+                  es: 'Buscar juego (ej. RDR2, Witcher)...',
+                  ru: 'Поиск игры (напр. RDR2, Witcher)...',
+                })}
                 className="pl-8 pr-3 py-2 rounded-xl text-xs bg-white/[0.05] border border-white/[0.08] text-white placeholder:text-slate-500 focus:outline-none focus:border-violet-500/50 w-64"
               />
             </div>
@@ -294,14 +367,30 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
               disabled={searchingCommunity}
               className="px-4 py-2 rounded-xl text-xs font-bold bg-violet-500/25 hover:bg-violet-500/35 text-violet-100 border border-violet-400/35 cursor-pointer"
             >
-              {searchingCommunity ? 'Aranıyor...' : 'Yama Ara'}
+              {searchingCommunity
+                ? '...'
+                : tx(lang, {
+                    tr: 'Yama Ara',
+                    en: 'Search',
+                    de: 'Suchen',
+                    es: 'Buscar',
+                    ru: 'Найти',
+                  })}
             </button>
           </div>
         </div>
 
         {communityRepos.length === 0 ? (
           <div className="text-xs text-slate-400 py-6 text-center">
-            {searchingCommunity ? 'Türkçe yama paketleri taranıyor...' : 'Eşleşen yama paketi bulunamadı.'}
+            {searchingCommunity
+              ? '...'
+              : tx(lang, {
+                  tr: 'Eşleşen yama paketi bulunamadı.',
+                  en: 'No matching patch packages found.',
+                  de: 'Keine passenden Patch-Pakete gefunden.',
+                  es: 'No se encontraron paquetes de parches.',
+                  ru: 'Подходящие патчи не найдены.',
+                })}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -323,11 +412,17 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {repo.matchedGameName ? (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                          PC&apos;de Bulundu: {repo.matchedGameName}
+                          ✓ {repo.matchedGameName}
                         </span>
                       ) : (
                         <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-white/[0.06] text-slate-300">
-                          Klasör Seçerek Kur
+                          {tx(lang, {
+                            tr: 'Klasör Seçerek Kur',
+                            en: 'Select Folder to Install',
+                            de: 'Ordner wählen',
+                            es: 'Elegir Carpeta',
+                            ru: 'Выбрать папку',
+                          })}
                         </span>
                       )}
                       {repo.assetSizeMB > 0 && (
@@ -345,7 +440,17 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
                       className="w-full py-2 rounded-lg text-[11px] font-bold bg-rose-500/18 hover:bg-rose-500/30 text-rose-200 border border-rose-500/35 flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>{isBusy ? 'Kaldırılıyor...' : 'Yamayı Kaldır (Orijinale Dön)'}</span>
+                      <span>
+                        {isBusy
+                          ? '...'
+                          : tx(lang, {
+                              tr: 'Yamayı Kaldır (Orijinale Dön)',
+                              en: 'Uninstall Patch (Restore)',
+                              de: 'Patch entfernen (Backup)',
+                              es: 'Quitar Parche (Restaurar)',
+                              ru: 'Удалить патч (Вернуть оригинал)',
+                            })}
+                      </span>
                     </button>
                   ) : (
                     <button
@@ -356,10 +461,22 @@ export const PatchHub: React.FC<PatchHubProps> = ({ onNotify }) => {
                       <Download className="w-3.5 h-3.5" />
                       <span>
                         {isBusy
-                          ? 'İndiriliyor ve Kuruluyor...'
+                          ? '...'
                           : repo.matchedInstallPath
-                          ? 'Tek Tıkla İndir & Kur'
-                          : 'İndir & Klasöre Kur'}
+                          ? tx(lang, {
+                              tr: 'Tek Tıkla İndir & Kur',
+                              en: '1-Click Download & Install',
+                              de: '1-Klick Download & Setup',
+                              es: 'Descargar e Instalar en 1 Clic',
+                              ru: 'Скачать и установить в 1 клик',
+                            })
+                          : tx(lang, {
+                              tr: 'İndir & Klasöre Kur',
+                              en: 'Download & Install to Folder',
+                              de: 'Herunterladen & Installieren',
+                              es: 'Descargar e Instalar',
+                              ru: 'Скачать и выбрать папку',
+                            })}
                       </span>
                     </button>
                   )}

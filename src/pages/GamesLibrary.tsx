@@ -16,7 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { CompressionProgressEvent, InstalledGame } from '../types/behvio';
-import { TranslationDict } from '../i18n/translations';
+import { LangCode, TranslationDict, tx } from '../i18n/translations';
 
 interface GamesLibraryProps {
   games: InstalledGame[];
@@ -24,6 +24,7 @@ interface GamesLibraryProps {
   onRescan: () => void;
   onUpdateGames: (games: InstalledGame[]) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
+  lang: LangCode;
   t: TranslationDict;
 }
 
@@ -39,6 +40,7 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
   onRescan,
   onUpdateGames,
   onNotify,
+  lang,
   t,
 }) => {
   const [query, setQuery] = useState('');
@@ -136,7 +138,13 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
             {t.games.title}
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Tüm disklerdeki Steam, Epic, Riot, Xbox, EA, Ubisoft, GOG ve bağımsız oyunlar otomatik algılanır
+            {tx(lang, {
+              tr: 'Tüm disklerdeki Steam, Epic, Riot, Xbox, EA, Ubisoft, GOG ve bağımsız oyunlar otomatik algılanır',
+              en: 'Automatically detects Steam, Epic, Riot, Xbox, EA, Ubisoft, GOG, and standalone games across all drives',
+              de: 'Erkennt automatisch Steam, Epic, Riot, Xbox, EA, Ubisoft, GOG und eigenständige Spiele auf allen Laufwerken',
+              es: 'Detecta automáticamente juegos de Steam, Epic, Riot, Xbox, EA, Ubisoft, GOG e independientes en todos los discos',
+              ru: 'Автоматически находит игры Steam, Epic, Riot, Xbox, EA, Ubisoft, GOG и отдельные игры на всех дисках',
+            })}
           </p>
         </div>
 
@@ -156,7 +164,15 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border border-white/[0.08] transition cursor-pointer"
           >
             <FolderPlus className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Klasör Ekle</span>
+            <span>
+              {tx(lang, {
+                tr: 'Klasör Ekle',
+                en: 'Add Folder',
+                de: 'Ordner hinzufügen',
+                es: 'Añadir Carpeta',
+                ru: 'Добавить папку',
+              })}
+            </span>
           </button>
 
           <button
@@ -183,13 +199,23 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
                   : 'bg-white/[0.03] border-white/[0.07] text-slate-400 hover:text-white'
               }`}
             >
-              {p === 'ALL' ? `Tümü (${games.length})` : p}
+              {p === 'ALL'
+                ? `${tx(lang, { tr: 'Tümü', en: 'All', de: 'Alle', es: 'Todos', ru: 'Все' })} (${games.length})`
+                : p}
             </button>
           ))}
         </div>
 
         <div className="flex items-center gap-1.5 text-[11px] bg-black/30 p-1 rounded-xl border border-white/[0.07]">
-          <span className="px-2 text-slate-400 font-semibold">Sıkıştırma Modu:</span>
+          <span className="px-2 text-slate-400 font-semibold">
+            {tx(lang, {
+              tr: 'Sıkıştırma Modu:',
+              en: 'Compression:',
+              de: 'Komprimierung:',
+              es: 'Compresión:',
+              ru: 'Режим сжатия:',
+            })}
+          </span>
           <button
             onClick={() => setCompressMode('XPRESS8K')}
             className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer ${
@@ -198,7 +224,13 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Hızlı (XPRESS8K)
+            {tx(lang, {
+              tr: 'Hızlı (XPRESS8K)',
+              en: 'Fast (XPRESS8K)',
+              de: 'Schnell (XPRESS8K)',
+              es: 'Rápido (XPRESS8K)',
+              ru: 'Быстрый (XPRESS8K)',
+            })}
           </button>
           <button
             onClick={() => setCompressMode('LZX')}
@@ -208,7 +240,13 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            Maksimum (LZX)
+            {tx(lang, {
+              tr: 'Maksimum (LZX)',
+              en: 'Max (LZX)',
+              de: 'Maximal (LZX)',
+              es: 'Máximo (LZX)',
+              ru: 'Максимум (LZX)',
+            })}
           </button>
         </div>
       </div>
@@ -293,7 +331,15 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
                     className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-600/85 to-cyan-600/85 hover:from-emerald-500 hover:to-cyan-500 text-white shadow-md shadow-emerald-600/15 transition cursor-pointer disabled:opacity-40"
                   >
                     <Zap className="w-3.5 h-3.5 fill-white" />
-                    <span>Hızlandır &amp; Oyna</span>
+                    <span>
+                      {tx(lang, {
+                        tr: 'Hızlandır & Oyna',
+                        en: 'Boost & Play',
+                        de: 'Boost & Spielen',
+                        es: 'Impulsar y Jugar',
+                        ru: 'Ускорить и играть',
+                      })}
+                    </span>
                   </button>
 
                   <div className="flex items-center gap-2">
@@ -305,8 +351,8 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
                       <Archive className="w-3.5 h-3.5" />
                       <span>
                         {isCompressingThis
-                          ? `Sıkıştırılıyor (%${progress.percent})`
-                          : `${t.games.compressBtn} (${compressMode === 'XPRESS8K' ? 'Hızlı' : 'LZX'})`}
+                          ? `%${progress.percent}`
+                          : `${t.games.compressBtn} (${compressMode === 'XPRESS8K' ? '8K' : 'LZX'})`}
                       </span>
                     </button>
                     <button
@@ -320,7 +366,13 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
                     <button
                       onClick={() => handleInstallLocalPatch(game)}
                       disabled={busyGameId !== null}
-                      title="Yama Kur (.zip / .rar / .7z)"
+                      title={tx(lang, {
+                        tr: 'Yama Kur (.zip / .rar / .7z)',
+                        en: 'Install Patch (.zip / .rar / .7z)',
+                        de: 'Patch installieren (.zip / .rar / .7z)',
+                        es: 'Instalar Parche (.zip / .rar / .7z)',
+                        ru: 'Установить патч (.zip / .rar / .7z)',
+                      })}
                       className="p-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/30 transition cursor-pointer disabled:opacity-35"
                     >
                       <FileArchive className="w-3.5 h-3.5" />
@@ -340,10 +392,10 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
                       <div className="flex items-center justify-between text-[11px]">
                         <span className="font-bold text-violet-200 flex items-center gap-1.5 tabular-nums">
                           <Clock className="w-3 h-3 text-cyan-400" />
-                          Geçen: {formatSeconds(progress.elapsedSec)}
+                          {formatSeconds(progress.elapsedSec)}
                           {progress.etaSec !== null && (
                             <span className="text-slate-400">
-                              • Kalan: ~{formatSeconds(progress.etaSec)}
+                              • ~{formatSeconds(progress.etaSec)}
                             </span>
                           )}
                         </span>
@@ -351,7 +403,14 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
                           onClick={handleCancelCompress}
                           className="flex items-center gap-0.5 text-[10px] font-bold text-rose-300 hover:text-rose-200 cursor-pointer"
                         >
-                          <X className="w-3 h-3" /> İptal
+                          <X className="w-3 h-3" />{' '}
+                          {tx(lang, {
+                            tr: 'İptal',
+                            en: 'Cancel',
+                            de: 'Abbrechen',
+                            es: 'Cancelar',
+                            ru: 'Отмена',
+                          })}
                         </button>
                       </div>
 
@@ -373,10 +432,9 @@ export const GamesLibrary: React.FC<GamesLibraryProps> = ({
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-[10px] text-slate-500 tabular-nums">
-                        <span>{progress.workers} paralel işçi aktif</span>
+                        <span>{progress.workers}x CPU</span>
                         <span>
-                          {progress.processedFiles} / {progress.totalFiles || '...'} dosya
-                          {progress.skippedFiles > 0 ? ` (${progress.skippedFiles} medya atlandı)` : ''}
+                          {progress.processedFiles} / {progress.totalFiles || '...'}
                         </span>
                       </div>
                     </div>

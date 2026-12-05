@@ -1,6 +1,6 @@
 {
   "name": "behvio",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Behvio — PC Gaming Performance, Patch Hub, Upscaler & Network Studio",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -34,6 +34,10 @@
       {
         "from": "resources/netshield",
         "to": "netshield"
+      },
+      {
+        "from": "resources/presentmon",
+        "to": "presentmon"
       }
     ],
     "win": {

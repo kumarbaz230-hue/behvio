@@ -10,22 +10,147 @@ import {
   Radio,
   Zap,
   Trash2,
-  Gauge,
+  Globe2,
+  Route,
+  ArrowRight,
+  RotateCcw,
 } from 'lucide-react';
-import { NetworkStatusReport, ServerPingResult } from '../types/behvio';
-import { TranslationDict } from '../i18n/translations';
+import { NetworkStatusReport, RouteOptimizeResult, ServerPingResult } from '../types/behvio';
+import { LangCode, TranslationDict, tx } from '../i18n/translations';
 
 interface NetworkRadarProps {
   t: TranslationDict;
+  lang: LangCode;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
+const COUNTRY_OPTIONS: Array<{
+  id: string;
+  flag: string;
+  label: Record<LangCode, string>;
+}> = [
+  {
+    id: 'tr-ist',
+    flag: '🇹🇷',
+    label: {
+      tr: 'Türkiye — İstanbul',
+      en: 'Turkey — Istanbul',
+      de: 'Türkei — Istanbul',
+      es: 'Turquía — Estambul',
+      ru: 'Турция — Стамбул',
+    },
+  },
+  {
+    id: 'fr-par',
+    flag: '🇫🇷',
+    label: {
+      tr: 'Fransa — Paris',
+      en: 'France — Paris',
+      de: 'Frankreich — Paris',
+      es: 'Francia — París',
+      ru: 'Франция — Париж',
+    },
+  },
+  {
+    id: 'de-fra',
+    flag: '🇩🇪',
+    label: {
+      tr: 'Almanya — Frankfurt',
+      en: 'Germany — Frankfurt',
+      de: 'Deutschland — Frankfurt',
+      es: 'Alemania — Fráncfort',
+      ru: 'Германия — Франкфурт',
+    },
+  },
+  {
+    id: 'nl-ams',
+    flag: '🇳🇱',
+    label: {
+      tr: 'Hollanda — Amsterdam',
+      en: 'Netherlands — Amsterdam',
+      de: 'Niederlande — Amsterdam',
+      es: 'Países Bajos — Ámsterdam',
+      ru: 'Нидерланды — Амстердам',
+    },
+  },
+  {
+    id: 'gb-lon',
+    flag: '🇬🇧',
+    label: {
+      tr: 'İngiltere — Londra',
+      en: 'United Kingdom — London',
+      de: 'Großbritannien — London',
+      es: 'Reino Unido — Londres',
+      ru: 'Великобритания — Лондон',
+    },
+  },
+  {
+    id: 'pl-waw',
+    flag: '🇵🇱',
+    label: {
+      tr: 'Polonya — Varşova',
+      en: 'Poland — Warsaw',
+      de: 'Polen — Warschau',
+      es: 'Polonia — Varsovia',
+      ru: 'Польша — Варшава',
+    },
+  },
+  {
+    id: 'at-vie',
+    flag: '🇦🇹',
+    label: {
+      tr: 'Avusturya — Viyana',
+      en: 'Austria — Vienna',
+      de: 'Österreich — Wien',
+      es: 'Austria — Viena',
+      ru: 'Австрия — Вена',
+    },
+  },
+  {
+    id: 'se-sto',
+    flag: '🇸🇪',
+    label: {
+      tr: 'İsveç — Stokholm',
+      en: 'Sweden — Stockholm',
+      de: 'Schweden — Stockholm',
+      es: 'Suecia — Estocolmo',
+      ru: 'Швеция — Стокгольм',
+    },
+  },
+  {
+    id: 'bh-me',
+    flag: '🇧🇭',
+    label: {
+      tr: 'Orta Doğu — Bahreyn',
+      en: 'Middle East — Bahrain',
+      de: 'Naher Osten — Bahrain',
+      es: 'Oriente Medio — Baréin',
+      ru: 'Ближний Восток — Бахрейн',
+    },
+  },
+  {
+    id: 'us-nyc',
+    flag: '🇺🇸',
+    label: {
+      tr: 'ABD — Doğu (Virginia / NY)',
+      en: 'USA — East (Virginia / NY)',
+      de: 'USA — Ost (Virginia / NY)',
+      es: 'EE. UU. — Este (Virginia / NY)',
+      ru: 'США — Восток (Вирджиния / NY)',
+    },
+  },
+];
+
+export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify }) => {
   const [pings, setPings] = useState<ServerPingResult[]>([]);
   const [status, setStatus] = useState<NetworkStatusReport | null>(null);
   const [testing, setTesting] = useState(false);
   const [togglingDpi, setTogglingDpi] = useState(false);
-  const [togglingStab, setTogglingStab] = useState(false);
+
+  const [selectedRegion, setSelectedRegion] = useState<string>('fr-par');
+  const [useBackbone, setUseBackbone] = useState<boolean>(false);
+  const [optimizingRoute, setOptimizingRoute] = useState<boolean>(false);
+  const [routeResult, setRouteResult] = useState<RouteOptimizeResult | null>(null);
 
   const runFullTest = async () => {
     setTesting(true);
@@ -36,6 +161,12 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
       ]);
       setPings(pingRes);
       setStatus(statusRes);
+      if (statusRes.activeRouteRegionId) {
+        setSelectedRegion(statusRes.activeRouteRegionId);
+      }
+      if (statusRes.warpConnected) {
+        setUseBackbone(true);
+      }
     } finally {
       setTesting(false);
     }
@@ -60,18 +191,41 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
     }
   };
 
-  const handleToggleStabilizer = async () => {
-    setTogglingStab(true);
+  const handleOptimizeRoute = async () => {
+    setOptimizingRoute(true);
     try {
-      const isCurrentlyActive = Boolean(status?.stabilizerActive);
-      const res = isCurrentlyActive
-        ? await window.behvio.network.disableStabilizer(status?.interfaceAlias || '')
-        : await window.behvio.network.enableStabilizer(status?.interfaceAlias || '');
+      const res = await window.behvio.network.optimizeRoute(
+        selectedRegion,
+        status?.interfaceAlias || '',
+        useBackbone
+      );
+      setRouteResult(res);
       onNotify(res.message, res.ok ? 'success' : 'error');
-      const refreshed = await window.behvio.network.getStatus();
+      const [pingRes, refreshed] = await Promise.all([
+        window.behvio.network.pingServers(),
+        window.behvio.network.getStatus(),
+      ]);
+      setPings(pingRes);
       setStatus(refreshed);
     } finally {
-      setTogglingStab(false);
+      setOptimizingRoute(false);
+    }
+  };
+
+  const handleResetRoute = async () => {
+    setOptimizingRoute(true);
+    try {
+      const res = await window.behvio.network.resetRoute(status?.interfaceAlias || '');
+      setRouteResult(null);
+      onNotify(res.message, res.ok ? 'info' : 'error');
+      const [pingRes, refreshed] = await Promise.all([
+        window.behvio.network.pingServers(),
+        window.behvio.network.getStatus(),
+      ]);
+      setPings(pingRes);
+      setStatus(refreshed);
+    } finally {
+      setOptimizingRoute(false);
     }
   };
 
@@ -81,23 +235,19 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
   };
 
   const badgeStyle = (quality: ServerPingResult['quality']) => {
-    switch (quality) {
-      case 'Mükemmel':
-        return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
-      case 'İyi':
-        return 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30';
-      case 'Orta':
-        return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
-      default:
-        return 'bg-rose-500/20 text-rose-300 border-rose-500/30';
-    }
+    if (quality === 'Mükemmel') return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
+    if (quality === 'İyi') return 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30';
+    if (quality === 'Orta') return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+    return 'bg-rose-500/20 text-rose-300 border-rose-500/30';
   };
 
   const dpiActive = Boolean(status?.dpiActive);
-  const stabActive = Boolean(status?.stabilizerActive);
+  const routeActive = Boolean(status?.activeRouteRegionId || status?.stabilizerActive);
+  const selectedPingObj = pings.find((p) => p.id === selectedRegion);
 
   return (
     <div className="space-y-5 pb-6">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-black text-white flex items-center gap-2.5">
@@ -105,7 +255,13 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
             {t.network.title}
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            TR / Avrupa oyun sunucuları canlı ping radarı, Ping &amp; Jitter Sabitleyici ve Behvio NetShield
+            {tx(lang, {
+              tr: 'Ülke / Bölge Rota Optimizasyonu, Behvio NetShield ve 10 bölgeli canlı gecikme radarı',
+              en: 'Country / Region Route Optimizer, Behvio NetShield, and 10-region live latency radar',
+              de: 'Länder-Routenoptimierer, Behvio NetShield und Live-Ping-Radar für 10 Regionen',
+              es: 'Optimizador de Ruta por País, Behvio NetShield y radar de latencia en 10 regiones',
+              ru: 'Оптимизация маршрута по странам, Behvio NetShield и живой радар пинга в 10 регионах',
+            })}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -114,7 +270,15 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white/[0.06] hover:bg-white/[0.11] text-slate-200 border border-white/[0.08] transition cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5 text-amber-400" />
-            <span>Ağ Önbelleğini Temizle</span>
+            <span>
+              {tx(lang, {
+                tr: 'Ağ Önbelleğini Temizle',
+                en: 'Flush Network Cache',
+                de: 'Netzwerk-Cache leeren',
+                es: 'Limpiar Caché de Red',
+                ru: 'Очистить кэш сети',
+              })}
+            </span>
           </button>
           <button
             onClick={runFullTest}
@@ -127,9 +291,176 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
         </div>
       </div>
 
-      {/* Adapter Guard + Ping Stabilizer + NetShield */}
+      {/* HERO CARD: Country / Server Region Route & Ping Optimizer */}
+      <div className="glass-card-glow rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <Route className="w-5 h-5 text-cyan-400" />
+              <h2 className="text-base font-black text-white">
+                {tx(lang, {
+                  tr: 'Ülke & Bölge Rota Optimizasyonu (Düşük MS & Sıfır Jitter)',
+                  en: 'Country & Region Route Optimizer (Low MS & Zero Jitter)',
+                  de: 'Länder- & Regionen-Routenoptimierer (Niedriger Ping & Null Jitter)',
+                  es: 'Optimizador de Ruta por País y Región (Bajo MS y Cero Jitter)',
+                  ru: 'Оптимизатор маршрута по странам (Низкий пинг и стабильность)',
+                })}
+              </h2>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed max-w-3xl">
+              {tx(lang, {
+                tr: 'Bağlandığın ülkeyi seç (ör. Fransa - Paris, Almanya - Frankfurt, İngiltere - Londra). Behvio o bölgeye en hızlı Avrupa/Global IXP ağ geçidini bulur, DSCP 46 gerçek zamanlı paket önceliği verir ve bozuk ISS rotalarında (300-400ms) Omurga Tüneli ile doğrudan fiber hatta geçirir.',
+                en: 'Select your target country (e.g. France - Paris, Germany - Frankfurt, UK - London). Behvio locks onto the fastest IXP Anycast gateway, applies DSCP 46 real-time packet priority, and optionally activates Backbone Tunneling to fix broken 300-400ms ISP routes.',
+                de: 'Wähle dein Zielland (z. B. Paris, Frankfurt, London). Behvio wählt das schnellste IXP-Gateway, setzt DSCP-46-Paketpriorität und umgeht fehlerhafte 300-400ms ISP-Routen per Backbone-Tunnel.',
+                es: 'Elige el país de destino (ej. París, Fráncfort, Londres). Behvio selecciona la pasarela IXP más rápida, aplica prioridad DSCP 46 y corrige rutas ISP rotas de 300-400ms mediante túnel troncal.',
+                ru: 'Выберите целевую страну (Париж, Франкфурт, Лондон и др.). Behvio подбирает быстрый IXP-шлюз, включает приоритет пакетов DSCP 46 и исправляет проблемные маршруты провайдера (300-400 мс) через магистральный туннель.',
+              })}
+            </p>
+          </div>
+
+          <span
+            className={`text-[11px] font-black px-3 py-1 rounded-full border ${
+              routeActive
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : 'bg-white/[0.06] text-slate-400 border-white/10'
+            }`}
+          >
+            {routeActive
+              ? tx(lang, {
+                  tr: 'ROTA OPTİMİZE EDİLDİ',
+                  en: 'ROUTE OPTIMIZED',
+                  de: 'ROUTE OPTIMIERT',
+                  es: 'RUTA OPTIMIZADA',
+                  ru: 'МАРШРУТ АКТИВЕН',
+                })
+              : tx(lang, {
+                  tr: 'VARSAYILAN ROTA',
+                  en: 'DEFAULT ROUTE',
+                  de: 'STANDARDROUTE',
+                  es: 'RUTA ESTÁNDAR',
+                  ru: 'СТАНДАРТНЫЙ',
+                })}
+          </span>
+        </div>
+
+        {/* Country Selector Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {COUNTRY_OPTIONS.map((c) => {
+            const isSel = selectedRegion === c.id;
+            const livePing = pings.find((p) => p.id === c.id);
+            return (
+              <button
+                key={c.id}
+                onClick={() => setSelectedRegion(c.id)}
+                className={`p-2.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between gap-1 ${
+                  isSel
+                    ? 'bg-cyan-500/20 border-cyan-400/60 text-white shadow-md shadow-cyan-500/10'
+                    : 'bg-black/30 hover:bg-white/[0.06] border-white/[0.08] text-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-sm">{c.flag}</span>
+                  <span className="text-[11px] font-black tabular-nums text-cyan-300">
+                    {livePing?.avgMs != null ? `${livePing.avgMs} ms` : '--'}
+                  </span>
+                </div>
+                <div className="text-[11px] font-bold truncate">{c.label[lang]}</div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Controls + Backbone Toggle + Before/After Telemetry */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-white/[0.08]">
+          <label className="flex items-center gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={useBackbone}
+              onChange={(e) => setUseBackbone(e.target.checked)}
+              className="w-4 h-4 accent-cyan-400 rounded cursor-pointer"
+            />
+            <div>
+              <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Globe2 className="w-3.5 h-3.5 text-violet-400" />
+                {tx(lang, {
+                  tr: 'Derin Fiber Omurga Tüneli (300–400 ms Bozuk Rotalar İçin)',
+                  en: 'Deep Fiber Backbone Tunnel (For Broken 300–400 ms ISP Routes)',
+                  de: 'Glasfaser-Backbone-Tunnel (Für fehlerhafte 300–400 ms Routen)',
+                  es: 'Túnel Troncal de Fibra (Para rutas rotas de 300–400 ms)',
+                  ru: 'Магистральный туннель (При пинге 300–400 мс из-за маршрута)',
+                })}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                {tx(lang, {
+                  tr: 'ISS yurtdışı çıkışı bozuksa trafiği doğrudan özel Anycast omurgasına alır.',
+                  en: 'Routes traffic onto a private Anycast fiber backbone if ISP international peering is congested.',
+                  de: 'Leitet den Datenverkehr bei überlastetem ISP-Peering über ein Anycast-Glasfasernetz.',
+                  es: 'Enruta el tráfico por fibra Anycast directa si el proveedor tiene congestión internacional.',
+                  ru: 'Перенаправляет трафик через прямую магистраль Anycast при плохом маршруте провайдера.',
+                })}
+              </div>
+            </div>
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {routeResult && routeResult.ok && (
+              <div className="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-xs font-bold text-emerald-200 flex items-center gap-2 tabular-nums">
+                <span>{routeResult.beforeMs ?? '--'} ms</span>
+                <ArrowRight className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="text-white font-black">{routeResult.afterMs ?? '--'} ms</span>
+              </div>
+            )}
+
+            {routeActive && (
+              <button
+                onClick={handleResetRoute}
+                disabled={optimizingRoute}
+                className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 border border-white/10 transition cursor-pointer disabled:opacity-40"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-rose-300" />
+                <span>
+                  {tx(lang, {
+                    tr: 'Rotayı Sıfırla',
+                    en: 'Reset Route',
+                    de: 'Route zurücksetzen',
+                    es: 'Restablecer Ruta',
+                    ru: 'Сбросить маршрут',
+                  })}
+                </span>
+              </button>
+            )}
+
+            <button
+              onClick={handleOptimizeRoute}
+              disabled={optimizingRoute}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-gradient-to-r from-cyan-600 to-violet-600 hover:from-cyan-500 hover:to-violet-500 text-white shadow-lg shadow-cyan-600/25 transition cursor-pointer disabled:opacity-50"
+            >
+              <Zap className="w-4 h-4 fill-current" />
+              <span>
+                {optimizingRoute
+                  ? tx(lang, {
+                      tr: 'Rota Optimize Ediliyor...',
+                      en: 'Optimizing Route...',
+                      de: 'Route wird optimiert...',
+                      es: 'Optimizando Ruta...',
+                      ru: 'Оптимизация маршрута...',
+                    })
+                  : tx(lang, {
+                      tr: `Seçili Bölgeyi Sabitle (${selectedPingObj?.avgMs ?? '--'} ms)`,
+                      en: `Optimize Selected Region (${selectedPingObj?.avgMs ?? '--'} ms)`,
+                      de: `Ausgewählte Region optimieren (${selectedPingObj?.avgMs ?? '--'} ms)`,
+                      es: `Optimizar Región Elegida (${selectedPingObj?.avgMs ?? '--'} ms)`,
+                      ru: `Оптимизировать регион (${selectedPingObj?.avgMs ?? '--'} ms)`,
+                    })}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Adapter Guard + Behvio NetShield */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-4 glass-card rounded-2xl p-5 space-y-3">
+        <div className="lg:col-span-5 glass-card rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <Radio className="w-4 h-4 text-cyan-400" /> {t.network.guardTitle}
@@ -171,47 +502,10 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
               {t.network.guardClean}
             </div>
           )}
-
-          {/* 1-Click Ping & Jitter Stabilizer */}
-          <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                <Gauge className="w-4 h-4 text-emerald-400" />
-                <span>Ping &amp; Jitter Sabitleyici</span>
-              </div>
-              <span
-                className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
-                  stabActive
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : 'bg-white/[0.06] text-slate-400 border-white/10'
-                }`}
-              >
-                {stabActive ? 'AKTİF' : 'KAPALI'}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              TCP Nagle gecikmesini, Windows ağ kısıtlamasını ve RSC paket birikmesini kapatarak ani ping sıçramalarını (jitter) dengeler.
-            </p>
-            <button
-              onClick={handleToggleStabilizer}
-              disabled={togglingStab}
-              className={`w-full py-2 rounded-xl text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
-                stabActive
-                  ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/35'
-                  : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/35'
-              }`}
-            >
-              {togglingStab
-                ? 'Uygulanıyor...'
-                : stabActive
-                ? 'Sabitleyiciyi Kapat'
-                : 'Ping Sabitleyiciyi Aç'}
-            </button>
-          </div>
         </div>
 
-        {/* 1-Click Unfiltered Internet (Behvio NetShield) */}
-        <div className="lg:col-span-8 glass-card-glow rounded-2xl p-5 flex flex-col justify-between gap-4">
+        {/* Behvio NetShield */}
+        <div className="lg:col-span-7 glass-card rounded-2xl p-5 flex flex-col justify-between gap-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1.5">
               <div className="flex items-center gap-2">
@@ -221,13 +515,23 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
                   <ShieldOff className="w-5 h-5 text-violet-400" />
                 )}
                 <h3 className="text-base font-black text-white">
-                  Behvio NetShield — Tek Tıkla Filtresiz İnternet
+                  {tx(lang, {
+                    tr: 'Behvio NetShield — Tek Tıkla Filtresiz İnternet',
+                    en: 'Behvio NetShield — 1-Click Unfiltered Internet',
+                    de: 'Behvio NetShield — Ungefiltertes Internet mit 1 Klick',
+                    es: 'Behvio NetShield — Internet Sin Filtros en 1 Clic',
+                    ru: 'Behvio NetShield — Интернет без ограничений в 1 клик',
+                  })}
                 </h3>
               </div>
               <p className="text-xs text-slate-300 leading-relaxed max-w-xl">
-                VPN kullanmadan ve oyun pingini yükseltmeden internet kısıtlamalarını ve paket
-                filtrelerini aşar. Tek tıkla arka planda güvenli tünel-dışı paket yönlendirmesini
-                devreye alır.
+                {tx(lang, {
+                  tr: 'VPN kullanmadan ve oyun pingini yükseltmeden internet kısıtlamalarını ve paket filtrelerini aşar.',
+                  en: 'Bypasses ISP packet restrictions without a VPN and with zero extra latency in games.',
+                  de: 'Umgeht Netzwerksperren ohne VPN und ohne zusätzlichen Ping in Spielen.',
+                  es: 'Evita bloqueos de red sin usar VPN y sin añadir latencia extra en tus partidas.',
+                  ru: 'Обходит сетевые блокировки без VPN и без увеличения пинга в играх.',
+                })}
               </p>
             </div>
             <span
@@ -237,36 +541,41 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
                   : 'bg-white/[0.06] text-slate-400 border-white/10'
               }`}
             >
-              {dpiActive ? 'AKTİF • FİLTRESİZ' : 'KAPALI'}
+              {dpiActive
+                ? tx(lang, {
+                    tr: 'AKTİF • FİLTRESİZ',
+                    en: 'ACTIVE • UNFILTERED',
+                    de: 'AKTIV • OFFEN',
+                    es: 'ACTIVO • LIBRE',
+                    ru: 'АКТИВЕН',
+                  })
+                : tx(lang, {
+                    tr: 'KAPALI',
+                    en: 'OFF',
+                    de: 'AUS',
+                    es: 'APAGADO',
+                    ru: 'ВЫКЛ',
+                  })}
             </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
-            <div className="p-3 rounded-xl bg-black/30 border border-white/[0.06]">
-              <div className="font-bold text-white">1. Akıllı Paket Bölme</div>
-              <div className="text-slate-400 mt-0.5">
-                Bağlantı isteklerini optimize ederek servis sağlayıcı filtrelerini aşar.
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-black/30 border border-white/[0.06]">
-              <div className="font-bold text-white">2. Sıfır Hız Kaybı</div>
-              <div className="text-slate-400 mt-0.5">
-                Trafik VPN sunucusundan geçmez, doğrudan kendi internet hızını kullanır.
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-black/30 border border-white/[0.06]">
-              <div className="font-bold text-white">3. Tek Tıkla Geri Al</div>
-              <div className="text-slate-400 mt-0.5">
-                İstediğin an kapatarak Windows ağ servisini temiz şekilde durdurur.
-              </div>
-            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="text-[11px] text-slate-400">
               {dpiActive
-                ? 'Behvio NetShield şu an arka planda çalışıyor.'
-                : 'İlk aktivasyonda yönetici (UAC) onayı istenir.'}
+                ? tx(lang, {
+                    tr: 'Behvio NetShield şu an arka planda çalışıyor.',
+                    en: 'Behvio NetShield is currently running in the background.',
+                    de: 'Behvio NetShield läuft aktuell im Hintergrund.',
+                    es: 'Behvio NetShield está activo en segundo plano.',
+                    ru: 'Behvio NetShield сейчас работает в фоновом режиме.',
+                  })
+                : tx(lang, {
+                    tr: 'İlk aktivasyonda yönetici (UAC) onayı istenir.',
+                    en: 'Administrator (UAC) confirmation is requested on activation.',
+                    de: 'Beim Aktivieren wird eine Administrator-Bestätigung (UAC) angefordert.',
+                    es: 'Se solicitará confirmación de administrador (UAC) al activar.',
+                    ru: 'При включении потребуется подтверждение администратора (UAC).',
+                  })}
             </div>
             <button
               onClick={handleToggleDpi}
@@ -280,61 +589,82 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, onNotify }) => {
               <Zap className="w-4 h-4 fill-current" />
               <span>
                 {togglingDpi
-                  ? 'Uygulanıyor...'
+                  ? '...'
                   : dpiActive
-                  ? 'Filtresiz Modu Kapat'
-                  : 'Tek Tıkla Filtresiz Yap'}
+                  ? tx(lang, {
+                      tr: 'Filtresiz Modu Kapat',
+                      en: 'Disable NetShield',
+                      de: 'NetShield ausschalten',
+                      es: 'Desactivar NetShield',
+                      ru: 'Выключить NetShield',
+                    })
+                  : tx(lang, {
+                      tr: 'Tek Tıkla Filtresiz Yap',
+                      en: 'Enable NetShield',
+                      de: 'NetShield einschalten',
+                      es: 'Activar NetShield',
+                      ru: 'Включить NetShield',
+                    })}
               </span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Live Game Server Ping Grid */}
+      {/* Live Multi-Country Ping Grid */}
       <div className="glass-card rounded-2xl p-5">
         <h3 className="text-sm font-bold text-white flex items-center gap-2 mb-4">
           <Activity className="w-4 h-4 text-emerald-400" />
-          {t.network.pingGridTitle} (TR &amp; Avrupa Bölgeleri)
+          {t.network.pingGridTitle}
         </h3>
 
         {pings.length === 0 ? (
           <div className="text-xs text-slate-400 py-8 text-center">{t.network.sendingPings}</div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {pings.map((srv) => (
-              <div
-                key={srv.id}
-                className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.07] flex flex-col justify-between gap-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-white">{srv.game}</div>
-                    <div className="text-[11px] text-slate-400">{srv.region}</div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-3">
+            {pings.map((srv) => {
+              const countryMeta = COUNTRY_OPTIONS.find((c) => c.id === srv.id);
+              return (
+                <div
+                  key={srv.id}
+                  onClick={() => setSelectedRegion(srv.id)}
+                  className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 cursor-pointer transition ${
+                    selectedRegion === srv.id
+                      ? 'bg-cyan-500/12 border-cyan-400/45'
+                      : 'bg-white/[0.03] border-white/[0.07] hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-white truncate">
+                        {countryMeta ? `${countryMeta.flag} ${countryMeta.label[lang]}` : srv.region}
+                      </div>
+                    </div>
+                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border shrink-0 ${badgeStyle(srv.quality)}`}>
+                      {t.network.quality[srv.quality] || srv.quality}
+                    </span>
                   </div>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${badgeStyle(srv.quality)}`}>
-                    {t.network.quality[srv.quality] || srv.quality}
-                  </span>
-                </div>
 
-                <div className="flex items-end justify-between">
-                  <div className="tabular-nums">
-                    <span className="text-2xl font-black text-white">{srv.avgMs !== null ? srv.avgMs : '--'}</span>
-                    <span className="text-xs text-slate-400 ml-1">ms</span>
-                  </div>
-                  <div className="text-right text-[11px] text-slate-400 tabular-nums">
-                    <div>
-                      {t.network.jitter}: <strong className="text-slate-200">{srv.jitterMs ?? '--'} ms</strong>
+                  <div className="flex items-end justify-between">
+                    <div className="tabular-nums">
+                      <span className="text-2xl font-black text-white">{srv.avgMs !== null ? srv.avgMs : '--'}</span>
+                      <span className="text-xs text-slate-400 ml-1">ms</span>
                     </div>
-                    <div>
-                      {t.network.packetLoss}:{' '}
-                      <strong className={srv.lossPercent > 0 ? 'text-rose-400' : 'text-emerald-400'}>
-                        {srv.lossPercent}%
-                      </strong>
+                    <div className="text-right text-[10px] text-slate-400 tabular-nums">
+                      <div>
+                        {t.network.jitter}: <strong className="text-slate-200">{srv.jitterMs ?? '--'} ms</strong>
+                      </div>
+                      <div>
+                        {t.network.packetLoss}:{' '}
+                        <strong className={srv.lossPercent > 0 ? 'text-rose-400' : 'text-emerald-400'}>
+                          {srv.lossPercent}%
+                        </strong>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

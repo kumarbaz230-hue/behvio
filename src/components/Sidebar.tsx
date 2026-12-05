@@ -15,7 +15,7 @@ import {
   Hexagon,
 } from 'lucide-react';
 import { NavTab } from '../types/behvio';
-import { TranslationDict } from '../i18n/translations';
+import { LangCode, TranslationDict, tx } from '../i18n/translations';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -25,6 +25,7 @@ interface SidebarProps {
   busyGameMode: boolean;
   gamesCount: number;
   auditIssuesCount: number;
+  lang: LangCode;
   t: TranslationDict;
 }
 
@@ -36,6 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   busyGameMode,
   gamesCount,
   auditIssuesCount,
+  lang,
   t,
 }) => {
   const navItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -145,13 +147,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span className="text-[11px] font-black text-white tracking-wider">BEHVIO FREE</span>
         </div>
         <p className="text-[10px] text-slate-400 leading-relaxed mb-2.5">
-          Tüm performans, yama, upscaler ve sistem araçları tamamen ücretsiz ve sınırsızdır.
+          {tx(lang, {
+            tr: 'Tüm performans, yama, upscaler ve sistem araçları tamamen ücretsiz ve sınırsızdır.',
+            en: 'All performance, patch, upscaler, and system tools are 100% free and unlimited.',
+            de: 'Alle Leistungs-, Patch-, Upscaler- und Systemtools sind kostenlos und unbegrenzt.',
+            es: 'Todas las herramientas de rendimiento, parches y sistema son gratuitas e ilimitadas.',
+            ru: 'Все функции ускорения, патчей, апскейлера и системы полностью бесплатны.',
+          })}
         </p>
         <button
           onClick={() => onSelect('settings')}
           className="w-full py-1.5 rounded-lg text-[11px] font-bold bg-white/[0.07] hover:bg-white/[0.12] text-slate-200 border border-white/[0.1] transition cursor-pointer"
         >
-          Yedekler &amp; Ayarlar
+          {tx(lang, {
+            tr: 'Yedekler & Ayarlar',
+            en: 'Backups & Settings',
+            de: 'Backups & Einstellungen',
+            es: 'Copias y Ajustes',
+            ru: 'Резерв и Настройки',
+          })}
         </button>
       </motion.div>
     </aside>

@@ -13,7 +13,7 @@ import { OptimizerHub } from './pages/OptimizerHub';
 import { AppUninstaller } from './pages/AppUninstaller';
 import { NetworkRadar } from './pages/NetworkRadar';
 import { Settings } from './pages/Settings';
-import { LangCode, TRANSLATIONS } from './i18n/translations';
+import { LangCode, TRANSLATIONS, tx } from './i18n/translations';
 import {
   BoosterState,
   HardwareAuditReport,
@@ -51,21 +51,83 @@ export default function App() {
 
   useEffect(() => {
     const splash = document.getElementById('behvio-boot-splash');
-    if (splash) {
-      let t1: ReturnType<typeof setTimeout> | undefined;
-      let t2: ReturnType<typeof setTimeout> | undefined;
-      const raf = requestAnimationFrame(() => {
-        t1 = setTimeout(() => {
-          splash.classList.add('behvio-splash-exit');
-          t2 = setTimeout(() => splash.remove(), 460);
-        }, 1550);
+    if (!splash) return;
+
+    const subEl = document.getElementById('behvio-boot-sub');
+    const stepEl = document.getElementById('behvio-boot-step');
+    const pctEl = document.getElementById('behvio-boot-pct');
+
+    if (subEl) {
+      subEl.textContent = tx(lang, {
+        tr: 'OYUN PERFORMANS & SİSTEM STÜDYOSU',
+        en: 'PC GAMING PERFORMANCE STUDIO',
+        de: 'PC-GAMING PERFORMANCE STUDIO',
+        es: 'ESTUDIO DE RENDIMIENTO GAMING',
+        ru: 'СТУДИЯ ИГРОВОЙ ПРОИЗВОДИТЕЛЬНОСТИ',
       });
-      return () => {
-        cancelAnimationFrame(raf);
-        if (t1) clearTimeout(t1);
-        if (t2) clearTimeout(t2);
-      };
     }
+
+    const bootSteps = [
+      tx(lang, {
+        tr: 'Çekirdek ve donanım telemetrisi başlatılıyor...',
+        en: 'Initializing kernel & hardware telemetry...',
+        de: 'Kernel- & Hardware-Telemetrie wird gestartet...',
+        es: 'Iniciando telemetría de hardware y sistema...',
+        ru: 'Запуск телеметрии железа и ядра...',
+      }),
+      tx(lang, {
+        tr: 'Oyun kütüphanesi ve DLL kataloğu hazırlanıyor...',
+        en: 'Preparing game library & signed DLL catalog...',
+        de: 'Spielebibliothek & DLL-Katalog werden geladen...',
+        es: 'Preparando biblioteca de juegos y catálogo DLL...',
+        ru: 'Подготовка библиотеки игр и каталога DLL...',
+      }),
+      tx(lang, {
+        tr: 'Behvio NetShield ve ülke rota motoru yükleniyor...',
+        en: 'Loading Behvio NetShield & route engine...',
+        de: 'Behvio NetShield & Routen-Engine werden geladen...',
+        es: 'Cargando Behvio NetShield y motor de rutas...',
+        ru: 'Загрузка Behvio NetShield и маршрутизатора...',
+      }),
+      tx(lang, {
+        tr: 'Stüdyo hazır — hoş geldin.',
+        en: 'Studio ready — welcome.',
+        de: 'Studio bereit — willkommen.',
+        es: 'Estudio listo — bienvenido.',
+        ru: 'Студия готова — добро пожаловать.',
+      }),
+    ];
+
+    const startTime = performance.now();
+    const totalMs = 5400;
+    let tExit: ReturnType<typeof setTimeout> | undefined;
+    let tRemove: ReturnType<typeof setTimeout> | undefined;
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const pct = Math.min(100, Math.round((elapsed / 5100) * 100));
+      if (pctEl) pctEl.textContent = `${pct}%`;
+      if (stepEl) {
+        const idx = pct < 28 ? 0 : pct < 60 ? 1 : pct < 90 ? 2 : 3;
+        stepEl.textContent = bootSteps[idx];
+      }
+      if (elapsed < 5150) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+
+    tExit = setTimeout(() => {
+      splash.classList.add('behvio-splash-exit');
+      tRemove = setTimeout(() => splash.remove(), 560);
+    }, totalMs);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (tExit) clearTimeout(tExit);
+      if (tRemove) clearTimeout(tRemove);
+    };
   }, []);
 
   useEffect(() => {
@@ -269,6 +331,7 @@ export default function App() {
           busyGameMode={busyAction === 'gamemode'}
           gamesCount={games.length}
           auditIssuesCount={auditIssuesCount}
+          lang={lang}
           t={t}
         />
 
@@ -294,14 +357,19 @@ export default function App() {
                         }
                         className="px-3.5 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-violet-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-white transition cursor-pointer"
                       >
-                        Uygulamayı Güncelle
+                        {tx(lang, {
+                          tr: 'Uygulamayı Güncelle',
+                          en: 'Update Now',
+                          de: 'Jetzt aktualisieren',
+                          es: 'Actualizar Ahora',
+                          ru: 'Обновить сейчас',
+                        })}
                       </button>
                     )}
                   {updateNotice.state !== 'downloading' && (
                     <button
                       onClick={() => setDismissedUpdate(true)}
                       className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 transition cursor-pointer"
-                      title="Kapat"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -357,21 +425,22 @@ export default function App() {
                   onRescan={scanGames}
                   onUpdateGames={setGames}
                   onNotify={notify}
+                  lang={lang}
                   t={t}
                 />
               )}
 
-              {activeTab === 'upscaler' && <UpscalerHub onNotify={notify} t={t} />}
+              {activeTab === 'upscaler' && <UpscalerHub onNotify={notify} lang={lang} t={t} />}
 
-              {activeTab === 'framegen' && <FrameGenStudio onNotify={notify} />}
+              {activeTab === 'framegen' && <FrameGenStudio lang={lang} onNotify={notify} />}
 
-              {activeTab === 'patchhub' && <PatchHub onNotify={notify} />}
+              {activeTab === 'patchhub' && <PatchHub lang={lang} onNotify={notify} />}
 
-              {activeTab === 'optimizer' && <OptimizerHub onNotify={notify} />}
+              {activeTab === 'optimizer' && <OptimizerHub lang={lang} onNotify={notify} />}
 
-              {activeTab === 'uninstaller' && <AppUninstaller onNotify={notify} />}
+              {activeTab === 'uninstaller' && <AppUninstaller lang={lang} onNotify={notify} />}
 
-              {activeTab === 'network' && <NetworkRadar t={t} onNotify={notify} />}
+              {activeTab === 'network' && <NetworkRadar t={t} lang={lang} onNotify={notify} />}
 
               {activeTab === 'settings' && (
                 <Settings

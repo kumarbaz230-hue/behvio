@@ -74,8 +74,15 @@ const behvioApi = {
   },
   framegen: {
     getEnv: () => ipcRenderer.invoke('framegen:getEnv'),
-    scaleForeground: () => ipcRenderer.invoke('framegen:scaleForeground'),
+    scaleForeground: (options?: unknown) => ipcRenderer.invoke('framegen:scaleForeground', options),
     restoreScaled: () => ipcRenderer.invoke('framegen:restoreScaled'),
+    toggleHud: (show: boolean, options?: unknown) =>
+      ipcRenderer.invoke('framegen:toggleHud', show, options),
+    onMetrics: (cb: (m: unknown) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, m: unknown) => cb(m);
+      ipcRenderer.on('framegen:metrics', listener);
+      return () => ipcRenderer.removeListener('framegen:metrics', listener);
+    },
     onHotkeyScale: (cb: () => void) => {
       const listener = () => cb();
       ipcRenderer.on('framegen:hotkey', listener);
@@ -116,6 +123,10 @@ const behvioApi = {
       ipcRenderer.invoke('network:enableStabilizer', interfaceAlias),
     disableStabilizer: (interfaceAlias: string) =>
       ipcRenderer.invoke('network:disableStabilizer', interfaceAlias),
+    optimizeRoute: (regionId: string, interfaceAlias: string, useBackboneTunnel: boolean) =>
+      ipcRenderer.invoke('network:optimizeRoute', regionId, interfaceAlias, useBackboneTunnel),
+    resetRoute: (interfaceAlias: string) =>
+      ipcRenderer.invoke('network:resetRoute', interfaceAlias),
     flushDns: () => ipcRenderer.invoke('network:flushDns'),
   },
   autopatch: {

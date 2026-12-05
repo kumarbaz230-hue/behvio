@@ -462,7 +462,7 @@ const tr: TranslationDict = {
     },
   },
   settings: {
-    title: 'Ayarlar, Dil, Yedekler ve Behvio Pro',
+    title: 'Behvio Ayarlar, Dil ve Yedekler',
     subtitle: 'Tüm önbellek ve yedekler C: diskini doldurmamak için D:\\Behvio altında tutulur',
     languageTitle: 'Uygulama Dili',
     languageDesc: 'Arayüz dilini anında değiştir — tercihin otomatik kaydedilir.',
@@ -763,7 +763,7 @@ const en: TranslationDict = {
     },
   },
   settings: {
-    title: 'Settings, Language, Backups & Behvio Pro',
+    title: 'Behvio Settings, Language & Backups',
     subtitle: 'All caches and backups live strictly inside D:\\Behvio to keep your C: drive clean',
     languageTitle: 'Interface Language',
     languageDesc: 'Switch app language instantly — saved automatically.',
@@ -875,7 +875,7 @@ const de: TranslationDict = {
   },
   settings: {
     ...en.settings,
-    title: 'Einstellungen, Sprache & Behvio Pro',
+    title: 'Behvio Einstellungen, Sprache & Backups',
     languageTitle: 'Sprache der Oberfläche',
     languageDesc: 'Sprache sofort wechseln — wird automatisch gespeichert.',
     restoreBtn: 'Originaleinstellungen wiederherstellen',
@@ -945,7 +945,7 @@ const es: TranslationDict = {
   },
   settings: {
     ...en.settings,
-    title: 'Ajustes, Idioma y Behvio Pro',
+    title: 'Ajustes de Behvio, Idioma y Copias',
     languageTitle: 'Idioma de la Interfaz',
     languageDesc: 'Cambia el idioma al instante — se guarda automáticamente.',
     restoreBtn: 'Restaurar Ajustes Originales',
@@ -1015,7 +1015,7 @@ const ru: TranslationDict = {
   },
   settings: {
     ...en.settings,
-    title: 'Настройки, Язык и Behvio Pro',
+    title: 'Настройки Behvio, Язык и Резервные копии',
     languageTitle: 'Язык Интерфейса',
     languageDesc: 'Мгновенное переключение языка — сохраняется автоматически.',
     restoreBtn: 'Вернуть Исходные Настройки',
@@ -1023,3 +1023,7 @@ const ru: TranslationDict = {
 };
 
 export const TRANSLATIONS: Record<LangCode, TranslationDict> = { tr, en, de, es, ru };
+
+export function tx(lang: LangCode, map: Record<LangCode, string>): string {
+  return map[lang] ?? map.en ?? map.tr;
+}

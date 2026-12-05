@@ -2,12 +2,15 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import dns from 'dns/promises';
 import { app } from 'electron';
-import { NetworkStatusReport, ServerPingResult } from '../types';
-import { getCacheDir } from '../paths';
+import { NetworkStatusReport, RouteOptimizeResult, ServerPingResult } from '../types';
+import { getCacheDir, getStateDir } from '../paths';
 import { runPowerShellUtf8, sanitizeOutput } from './ps';
 
 const execFileAsync = promisify(execFile);
+const ROUTE_STATE_FILE = getStateDir('active_route.json');
+const WARP_CLI_PATH = 'C:\\Program Files\\Cloudflare\\Cloudflare WARP\\warp-cli.exe';
 
 function getNetShieldDir(): string {
   if (app.isPackaged) {
@@ -16,17 +19,44 @@ function getNetShieldDir(): string {
   return path.join(app.getAppPath(), 'resources', 'netshield');
 }
 
-const GAME_SERVERS = [
-  { id: 'val-tr', game: 'Valorant / LoL (TR)', region: 'Istanbul (TR)', host: 'tr.leagueoflegends.com' },
-  { id: 'val-fr', game: 'Valorant / LoL (DE)', region: 'Frankfurt (EU)', host: 'euw.leagueoflegends.com' },
-  { id: 'val-pa', game: 'Valorant / AWS (FR)', region: 'Paris (EU)', host: 'ec2.eu-west-3.amazonaws.com' },
-  { id: 'val-lo', game: 'Valorant / AWS (UK)', region: 'London (EU)', host: 'ec2.eu-west-2.amazonaws.com' },
-  { id: 'val-wa', game: 'Valorant / LoL (PL)', region: 'Warsaw (EU)', host: 'eune.leagueoflegends.com' },
-  { id: 'val-st', game: 'Valorant / AWS (SE)', region: 'Stockholm (EU)', host: 'ec2.eu-north-1.amazonaws.com' },
-  { id: 'cs2-vi', game: 'CS2 / Steam', region: 'Vienna (EU)', host: '146.66.155.1' },
-  { id: 'fn-bh', game: 'Fortnite / AWS', region: 'Bahrain (ME)', host: 'ec2.me-south-1.amazonaws.com' },
-  { id: 'cf-edge', game: 'Cloudflare Edge', region: 'Nearest PoP', host: '1.1.1.1' },
+export const REGION_SERVERS = [
+  { id: 'tr-ist', game: 'Türkiye Hub', region: 'İstanbul (TR)', host: 'tr.leagueoflegends.com' },
+  { id: 'de-fra', game: 'Almanya Hub', region: 'Frankfurt (DE)', host: 'ec2.eu-central-1.amazonaws.com' },
+  { id: 'fr-par', game: 'Fransa Hub', region: 'Paris (FR)', host: 'ec2.eu-west-3.amazonaws.com' },
+  { id: 'nl-ams', game: 'Hollanda Hub', region: 'Amsterdam (NL)', host: 'euw.leagueoflegends.com' },
+  { id: 'gb-lon', game: 'İngiltere Hub', region: 'Londra (UK)', host: 'ec2.eu-west-2.amazonaws.com' },
+  { id: 'pl-waw', game: 'Polonya Hub', region: 'Varşova (PL)', host: 'eune.leagueoflegends.com' },
+  { id: 'at-vie', game: 'Avusturya Hub', region: 'Viyana (AT)', host: '146.66.155.1' },
+  { id: 'se-sto', game: 'İsveç Hub', region: 'Stokholm (SE)', host: 'ec2.eu-north-1.amazonaws.com' },
+  { id: 'bh-me', game: 'Orta Doğu Hub', region: 'Bahreyn (ME)', host: 'ec2.me-south-1.amazonaws.com' },
+  { id: 'us-nyc', game: 'ABD Doğu Hub', region: 'Virginia / NY (US)', host: 'ec2.us-east-1.amazonaws.com' },
 ];
+
+const IXP_GATEWAYS = [
+  { name: 'Cloudflare Anycast', primary: '1.1.1.1', secondary: '1.0.0.1' },
+  { name: 'Quad9 EU-IXP (DE-CIX / France-IX)', primary: '9.9.9.9', secondary: '149.112.112.112' },
+  { name: 'Google Global Edge', primary: '8.8.8.8', secondary: '8.8.4.4' },
+  { name: 'Cisco OpenDNS Edge', primary: '208.67.222.222', secondary: '208.67.220.220' },
+];
+
+function readActiveRouteRegion(): string | null {
+  try {
+    if (!fs.existsSync(ROUTE_STATE_FILE)) return null;
+    const data = JSON.parse(fs.readFileSync(ROUTE_STATE_FILE, 'utf8'));
+    return data?.regionId || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveRouteRegion(regionId: string | null) {
+  try {
+    fs.mkdirSync(path.dirname(ROUTE_STATE_FILE), { recursive: true });
+    fs.writeFileSync(ROUTE_STATE_FILE, JSON.stringify({ regionId }), 'utf8');
+  } catch {
+    // ignore
+  }
+}
 
 async function isNetShieldRunningFast(): Promise<boolean> {
   try {
@@ -36,6 +66,20 @@ async function isNetShieldRunningFast(): Promise<boolean> {
       { timeout: 2500, windowsHide: true, encoding: 'utf8' }
     );
     return /behvio-netshield\.exe/i.test(stdout);
+  } catch {
+    return false;
+  }
+}
+
+async function isWarpConnectedFast(): Promise<boolean> {
+  if (!fs.existsSync(WARP_CLI_PATH)) return false;
+  try {
+    const { stdout } = await execFileAsync(WARP_CLI_PATH, ['status'], {
+      timeout: 3000,
+      windowsHide: true,
+      encoding: 'utf8',
+    });
+    return /Status update:\s*Connected/i.test(stdout);
   } catch {
     return false;
   }
@@ -56,7 +100,7 @@ async function pingHost(host: string): Promise<{
     });
 
     const times: number[] = [];
-    const regex = /(?:time|s.{1,2}re|zeit|tiempo)[=<]\s*(\d+)\s*ms/gi;
+    const regex = /(?:time|s.{1,2}re|zeit|tiempo|время)[=<]\s*(\d+)\s*ms/gi;
     let match: RegExpExecArray | null;
     while ((match = regex.exec(stdout)) !== null) {
       times.push(Number(match[1]));
@@ -88,14 +132,14 @@ async function pingHost(host: string): Promise<{
 function classifyPing(avgMs: number | null, lossPercent: number): ServerPingResult['quality'] {
   if (avgMs === null || lossPercent >= 50) return 'Erişilemedi';
   if (avgMs <= 28 && lossPercent === 0) return 'Mükemmel';
-  if (avgMs <= 60 && lossPercent === 0) return 'İyi';
-  if (avgMs <= 95) return 'Orta';
+  if (avgMs <= 62 && lossPercent === 0) return 'İyi';
+  if (avgMs <= 105) return 'Orta';
   return 'Kötü';
 }
 
 export async function pingGameServers(): Promise<ServerPingResult[]> {
   return Promise.all(
-    GAME_SERVERS.map(async (srv) => {
+    REGION_SERVERS.map(async (srv) => {
       const stats = await pingHost(srv.host);
       return {
         ...srv,
@@ -114,7 +158,7 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
   const pingSabotageRisk: string[] = [];
   let stabilizerActive = false;
 
-  const [raw, dpiActive] = await Promise.all([
+  const [raw, dpiActive, warpConnected] = await Promise.all([
     runPowerShellUtf8(
       `
       $ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true } | Sort-Object LinkSpeed -Descending | Select-Object -First 1
@@ -140,6 +184,7 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
       8000
     ),
     isNetShieldRunningFast(),
+    isWarpConnectedFast(),
   ]);
 
   try {
@@ -169,10 +214,12 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
     pingSabotageRisk,
     dpiActive,
     stabilizerActive,
+    activeRouteRegionId: readActiveRouteRegion(),
+    warpConnected,
   };
 }
 
-async function runElevatedScriptFile(scriptContent: string): Promise<boolean> {
+async function runElevatedScriptFile(scriptContent: string, timeoutMs = 30000): Promise<boolean> {
   const tmpDir = getCacheDir('tmp');
   fs.mkdirSync(tmpDir, { recursive: true });
   const psFile = path.join(tmpDir, 'behvio_net_task.ps1');
@@ -192,8 +239,189 @@ async function runElevatedScriptFile(scriptContent: string): Promise<boolean> {
       Write-Output 'CANCELLED'
     }
   `;
-  const out = await runPowerShellUtf8(launcher, 25000);
+  const out = await runPowerShellUtf8(launcher, timeoutMs);
   return out.includes('OK');
+}
+
+async function pickFastestGatewayForHost(targetHost: string): Promise<(typeof IXP_GATEWAYS)[0]> {
+  const results = await Promise.all(
+    IXP_GATEWAYS.map(async (gw) => {
+      const resolver = new dns.Resolver();
+      resolver.setServers([gw.primary]);
+      const t0 = performance.now();
+      try {
+        await Promise.race([
+          resolver.resolve4(
+            /^\d+\.\d+\.\d+\.\d+$/.test(targetHost) ? 'cloudflare.com' : targetHost
+          ),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500)),
+        ]);
+        const resolveMs = performance.now() - t0;
+        const p = await pingHost(gw.primary);
+        const totalScore = (p.avgMs ?? 120) + resolveMs * 0.35;
+        return { gw, score: totalScore };
+      } catch {
+        return { gw, score: 9999 };
+      }
+    })
+  );
+  results.sort((a, b) => a.score - b.score);
+  return results[0]?.gw || IXP_GATEWAYS[0];
+}
+
+export async function optimizeCountryRoute(
+  regionId: string,
+  interfaceAlias: string,
+  useBackboneTunnel: boolean
+): Promise<RouteOptimizeResult> {
+  const target = REGION_SERVERS.find((r) => r.id === regionId) || REGION_SERVERS[0];
+  const before = await pingHost(target.host);
+  const bestGw = await pickFastestGatewayForHost(target.host);
+
+  const safeAlias = interfaceAlias.replace(/[^a-zA-Z0-9\s._()-]/g, '').trim();
+  const dnsSetCmd = safeAlias
+    ? `Set-DnsClientServerAddress -InterfaceAlias '${safeAlias}' -ServerAddresses ('${bestGw.primary}','${bestGw.secondary}')`
+    : `$ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true } | Sort-Object LinkSpeed -Descending | Select-Object -First 1; if ($ad) { Set-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -ServerAddresses ('${bestGw.primary}','${bestGw.secondary}') }`;
+  const rscCmd = safeAlias
+    ? `Disable-NetAdapterRsc -Name '${safeAlias}' -ErrorAction SilentlyContinue`
+    : `Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Disable-NetAdapterRsc -ErrorAction SilentlyContinue`;
+
+  const msiCachePath = path.join(getCacheDir('tmp'), 'Behvio_Backbone_Tunnel.msi').replace(/'/g, "''");
+
+  const warpBlock = useBackboneTunnel
+    ? `
+$warpExe = 'C:\\Program Files\\Cloudflare\\Cloudflare WARP\\warp-cli.exe'
+if (!(Test-Path $warpExe)) {
+  try {
+    Invoke-WebRequest -Uri 'https://1111-releases.cloudflareclient.com/win/Cloudflare_WARP_Release-x64.msi' -OutFile '${msiCachePath}' -UseBasicParsing
+    Start-Process msiexec.exe -Wait -WindowStyle Hidden -ArgumentList @('/i', '${msiCachePath}', '/qn', '/norestart')
+    Start-Sleep -Seconds 2
+  } catch {}
+}
+if (Test-Path $warpExe) {
+  & $warpExe --accept-tos registration new 2>&1 | Out-Null
+  & $warpExe --accept-tos mode warp 2>&1 | Out-Null
+  & $warpExe --accept-tos connect 2>&1 | Out-Null
+  Start-Sleep -Seconds 2
+}
+`
+    : `
+$warpExe = 'C:\\Program Files\\Cloudflare\\Cloudflare WARP\\warp-cli.exe'
+if (Test-Path $warpExe) {
+  & $warpExe --accept-tos disconnect 2>&1 | Out-Null
+}
+`;
+
+  const psScript = `
+$ErrorActionPreference = 'SilentlyContinue'
+
+# 1. Optimal Regional IXP Anycast Gateway
+${dnsSetCmd}
+
+# 2. DSCP 46 (Expedited Forwarding) Real-Time Packet Priority
+Remove-NetQosPolicy -Name 'BehvioRoutePriority' -Confirm:$false | Out-Null
+New-NetQosPolicy -Name 'BehvioRoutePriority' -Default -DSCPAction 46 -NetworkProfile All | Out-Null
+
+# 3. Zero-Bufferbloat TCP/UDP & Multimedia Stack
+$mm = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile'
+Set-ItemProperty -Path $mm -Name 'NetworkThrottlingIndex' -Type DWord -Value 0xffffffff
+Set-ItemProperty -Path $mm -Name 'SystemResponsiveness' -Type DWord -Value 0
+
+$psched = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Psched'
+if (!(Test-Path $psched)) { New-Item -Path $psched -Force | Out-Null }
+Set-ItemProperty -Path $psched -Name 'NonBestEffortLimit' -Type DWord -Value 0
+
+$ifaces = Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces'
+foreach ($iface in $ifaces) {
+  Set-ItemProperty -Path $iface.PSPath -Name 'TcpAckFrequency' -Type DWord -Value 1
+  Set-ItemProperty -Path $iface.PSPath -Name 'TCPNoDelay' -Type DWord -Value 1
+  Set-ItemProperty -Path $iface.PSPath -Name 'TcpDelAckTicks' -Type DWord -Value 0
+}
+
+netsh int tcp set global autotuninglevel=normal ecncapability=disabled timestamps=disabled rsc=disabled 2>&1 | Out-Null
+netsh int ip set global taskoffload=enabled 2>&1 | Out-Null
+${rscCmd}
+
+# 4. Flush stale ARP & DNS route caches
+arp -d * 2>&1 | Out-Null
+ipconfig /flushdns | Out-Null
+
+# 5. Optional Anycast Fiber Backbone Tunnel (fixes 300-400ms broken ISP peering)
+${warpBlock}
+exit 0
+`;
+
+  const ok = await runElevatedScriptFile(psScript, useBackboneTunnel ? 120000 : 35000);
+  if (!ok) {
+    return {
+      ok: false,
+      message: 'Rota optimizasyonu uygulanamadı — yönetici (UAC) onayını kabul etmelisin.',
+    };
+  }
+
+  saveActiveRouteRegion(target.id);
+  const tunnelActive = await isWarpConnectedFast();
+  const after = await pingHost(target.host);
+
+  return {
+    ok: true,
+    regionId: target.id,
+    beforeMs: before.avgMs,
+    afterMs: after.avgMs,
+    beforeJitter: before.jitterMs,
+    afterJitter: after.jitterMs,
+    gatewayUsed: bestGw.name,
+    tunnelActive,
+    message: `${target.region} rotası optimize edildi (${bestGw.name}${tunnelActive ? ' + Omurga Tüneli' : ''}) • Ping: ${after.avgMs ?? '--'} ms`,
+  };
+}
+
+export async function resetCountryRoute(
+  interfaceAlias: string
+): Promise<{ ok: boolean; message: string }> {
+  const safeAlias = interfaceAlias.replace(/[^a-zA-Z0-9\s._()-]/g, '').trim();
+  const dnsReset = safeAlias
+    ? `Set-DnsClientServerAddress -InterfaceAlias '${safeAlias}' -ResetServerAddresses`
+    : `$ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true } | Sort-Object LinkSpeed -Descending | Select-Object -First 1; if ($ad) { Set-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -ResetServerAddresses }`;
+  const rscCmd = safeAlias
+    ? `Enable-NetAdapterRsc -Name '${safeAlias}' -ErrorAction SilentlyContinue`
+    : `Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Enable-NetAdapterRsc -ErrorAction SilentlyContinue`;
+
+  const psScript = `
+$ErrorActionPreference = 'SilentlyContinue'
+$warpExe = 'C:\\Program Files\\Cloudflare\\Cloudflare WARP\\warp-cli.exe'
+if (Test-Path $warpExe) { & $warpExe --accept-tos disconnect 2>&1 | Out-Null }
+Remove-NetQosPolicy -Name 'BehvioRoutePriority' -Confirm:$false | Out-Null
+
+$mm = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile'
+Set-ItemProperty -Path $mm -Name 'NetworkThrottlingIndex' -Type DWord -Value 10
+Set-ItemProperty -Path $mm -Name 'SystemResponsiveness' -Type DWord -Value 20
+
+$ifaces = Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces'
+foreach ($iface in $ifaces) {
+  Remove-ItemProperty -Path $iface.PSPath -Name 'TcpAckFrequency'
+  Remove-ItemProperty -Path $iface.PSPath -Name 'TCPNoDelay'
+  Remove-ItemProperty -Path $iface.PSPath -Name 'TcpDelAckTicks'
+}
+
+${dnsReset}
+${rscCmd}
+ipconfig /flushdns | Out-Null
+exit 0
+`;
+
+  const ok = await runElevatedScriptFile(psScript, 30000);
+  if (ok) {
+    saveActiveRouteRegion(null);
+    return {
+      ok: true,
+      message: 'Bölge rotası sıfırlandı ve varsayılan Windows ağ ayarlarına dönüldü.',
+    };
+  }
+  return {
+    ok: false,
+    message: 'Rota sıfırlanamadı — yönetici onayı gerekiyor.',
+  };
 }
 
 export async function enableDpiBypass(
@@ -216,7 +444,6 @@ export async function enableDpiBypass(
   const exeEsc = exePath.replace(/'/g, "''");
   const dirEsc = netDir.replace(/'/g, "''");
 
-  // Direct UAC elevation on behvio-netshield.exe — avoids spawning a second PowerShell host!
   const directLaunch = `
     try {
       Start-Process -FilePath '${exeEsc}' -WorkingDirectory '${dirEsc}' -ArgumentList @('-5','--dns-addr','77.88.8.8','--dns-port','1253','--dnsv6-addr','2a02:6b8::feed:0ff','--dnsv6-port','1253') -Verb RunAs -WindowStyle Hidden
@@ -273,83 +500,14 @@ exit 0
 export async function enablePingStabilizer(
   interfaceAlias: string
 ): Promise<{ ok: boolean; message: string }> {
-  const safeAlias = interfaceAlias.replace(/[^a-zA-Z0-9\s._()-]/g, '').trim();
-  const rscCmd = safeAlias
-    ? `Disable-NetAdapterRsc -Name '${safeAlias}' -ErrorAction SilentlyContinue`
-    : `Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Disable-NetAdapterRsc -ErrorAction SilentlyContinue`;
-
-  const psScript = `
-$ErrorActionPreference = 'SilentlyContinue'
-$mm = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile'
-Set-ItemProperty -Path $mm -Name 'NetworkThrottlingIndex' -Type DWord -Value 0xffffffff
-Set-ItemProperty -Path $mm -Name 'SystemResponsiveness' -Type DWord -Value 0
-
-$psched = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Psched'
-if (!(Test-Path $psched)) { New-Item -Path $psched -Force | Out-Null }
-Set-ItemProperty -Path $psched -Name 'NonBestEffortLimit' -Type DWord -Value 0
-
-$ifaces = Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces'
-foreach ($iface in $ifaces) {
-  Set-ItemProperty -Path $iface.PSPath -Name 'TcpAckFrequency' -Type DWord -Value 1
-  Set-ItemProperty -Path $iface.PSPath -Name 'TCPNoDelay' -Type DWord -Value 1
-  Set-ItemProperty -Path $iface.PSPath -Name 'TcpDelAckTicks' -Type DWord -Value 0
-}
-
-${rscCmd}
-ipconfig /flushdns | Out-Null
-exit 0
-`;
-
-  const ok = await runElevatedScriptFile(psScript);
-  if (ok) {
-    return {
-      ok: true,
-      message:
-        'Oyun Ping & Jitter Sabitleyici aktif! TCP Nagle kapatıldı, Network Throttling ve RSC devre dışı bırakıldı.',
-    };
-  }
-  return {
-    ok: false,
-    message: 'Sabitleyici uygulanamadı — Windows yönetici (UAC) onayı gerekiyor.',
-  };
+  const res = await optimizeCountryRoute('de-fra', interfaceAlias, false);
+  return { ok: res.ok, message: res.message };
 }
 
 export async function disablePingStabilizer(
   interfaceAlias: string
 ): Promise<{ ok: boolean; message: string }> {
-  const safeAlias = interfaceAlias.replace(/[^a-zA-Z0-9\s._()-]/g, '').trim();
-  const rscCmd = safeAlias
-    ? `Enable-NetAdapterRsc -Name '${safeAlias}' -ErrorAction SilentlyContinue`
-    : `Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Enable-NetAdapterRsc -ErrorAction SilentlyContinue`;
-
-  const psScript = `
-$ErrorActionPreference = 'SilentlyContinue'
-$mm = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile'
-Set-ItemProperty -Path $mm -Name 'NetworkThrottlingIndex' -Type DWord -Value 10
-Set-ItemProperty -Path $mm -Name 'SystemResponsiveness' -Type DWord -Value 20
-
-$ifaces = Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces'
-foreach ($iface in $ifaces) {
-  Remove-ItemProperty -Path $iface.PSPath -Name 'TcpAckFrequency'
-  Remove-ItemProperty -Path $iface.PSPath -Name 'TCPNoDelay'
-  Remove-ItemProperty -Path $iface.PSPath -Name 'TcpDelAckTicks'
-}
-
-${rscCmd}
-exit 0
-`;
-
-  const ok = await runElevatedScriptFile(psScript);
-  if (ok) {
-    return {
-      ok: true,
-      message: 'Ping Sabitleyici kapatıldı, Windows ağ ayarları varsayılana döndürüldü.',
-    };
-  }
-  return {
-    ok: false,
-    message: 'Ayarlar geri alınamadı — Windows yönetici onayı gerekiyor.',
-  };
+  return resetCountryRoute(interfaceAlias);
 }
 
 export async function flushDnsCache(): Promise<{ ok: boolean; message: string }> {

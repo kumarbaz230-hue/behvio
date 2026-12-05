@@ -38,12 +38,17 @@ import {
   enablePingStabilizer,
   flushDnsCache,
   getNetworkStatus,
+  optimizeCountryRoute,
   pingGameServers,
+  resetCountryRoute,
 } from './services/network';
 import {
   getFrameGenEnvironment,
   restoreScaledWindow,
   scaleForegroundWindow,
+  setFrameGenMetricsListener,
+  startHudOverlay,
+  stopHudOverlay,
 } from './services/framegen';
 import {
   applyProGamingBundle,
@@ -73,6 +78,7 @@ import {
 } from './services/autopatch';
 import {
   ForceRemovePreview,
+  FrameGenOptions,
   InstalledGame,
   InstalledProgramItem,
   StartupAppItem,
@@ -125,7 +131,12 @@ function createWindow() {
   mainWindow.on('blur', () => mainWindow?.webContents.send('window:idle', true));
   mainWindow.on('focus', () => mainWindow?.webContents.send('window:idle', false));
 
+  setFrameGenMetricsListener((metrics) => {
+    mainWindow?.webContents.send('framegen:metrics', metrics);
+  });
+
   mainWindow.on('closed', () => {
+    stopHudOverlay();
     shutdownOptimizer();
     mainWindow = null;
   });
@@ -444,10 +455,23 @@ ipcMain.handle('upscaler:pickAndSwap', async (_e, targetPath: string, hasAntiChe
   return swapUpscalerDll(targetPath, result.filePaths[0], hasAntiCheat);
 });
 
-// Frame Gen & Scaling Studio
+// Frame Gen & Scaling Studio + Live FPS HUD Overlay
 ipcMain.handle('framegen:getEnv', async () => getFrameGenEnvironment());
-ipcMain.handle('framegen:scaleForeground', async () => scaleForegroundWindow());
+ipcMain.handle('framegen:scaleForeground', async (_e, options?: Partial<FrameGenOptions>) =>
+  scaleForegroundWindow(options)
+);
 ipcMain.handle('framegen:restoreScaled', async () => restoreScaledWindow());
+ipcMain.handle(
+  'framegen:toggleHud',
+  async (_e, show: boolean, options?: Partial<FrameGenOptions>) => {
+    if (show) {
+      await startHudOverlay({ ...options, showFps: true });
+    } else {
+      stopHudOverlay();
+    }
+    return { ok: true };
+  }
+);
 
 // PC Optimizer (Junk cleaner, Startup manager, Gaming tweaks)
 ipcMain.handle('optimizer:scanJunk', async () => scanJunkCategories());
@@ -498,7 +522,7 @@ ipcMain.handle('booster:lowerPriority', async (_e, processName: string) =>
 );
 ipcMain.handle('booster:scanCrashes', async () => scanCrashDetective());
 
-// Network & Ping + Behvio NetShield + Ping/Jitter Stabilizer
+// Network & Ping + Behvio NetShield + Country Route Optimizer
 ipcMain.handle('network:pingServers', async () => pingGameServers());
 ipcMain.handle('network:getStatus', async () => getNetworkStatus());
 ipcMain.handle('network:enableDpiBypass', async (_e, interfaceAlias: string) =>
@@ -512,6 +536,14 @@ ipcMain.handle('network:enableStabilizer', async (_e, interfaceAlias: string) =>
 );
 ipcMain.handle('network:disableStabilizer', async (_e, interfaceAlias: string) =>
   disablePingStabilizer(interfaceAlias)
+);
+ipcMain.handle(
+  'network:optimizeRoute',
+  async (_e, regionId: string, interfaceAlias: string, useBackboneTunnel: boolean) =>
+    optimizeCountryRoute(regionId, interfaceAlias, useBackboneTunnel)
+);
+ipcMain.handle('network:resetRoute', async (_e, interfaceAlias: string) =>
+  resetCountryRoute(interfaceAlias)
 );
 ipcMain.handle('network:flushDns', async () => flushDnsCache());
 

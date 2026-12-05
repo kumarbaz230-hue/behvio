@@ -197,6 +197,41 @@ export interface NetworkStatusReport {
   pingSabotageRisk: string[];
   dpiActive: boolean;
   stabilizerActive: boolean;
+  activeRouteRegionId?: string | null;
+  warpConnected?: boolean;
+}
+
+export interface RouteOptimizeResult {
+  ok: boolean;
+  message: string;
+  regionId?: string;
+  beforeMs?: number | null;
+  afterMs?: number | null;
+  beforeJitter?: number | null;
+  afterJitter?: number | null;
+  gatewayUsed?: string;
+  tunnelActive?: boolean;
+}
+
+export interface FrameGenOptions {
+  fgType: 'off' | 'fg40' | 'fg45';
+  multiplier: 2 | 3 | 4;
+  scaleType: 'off' | 'behvio-ai' | 'fsr' | 'nis' | 'integer';
+  borderless: boolean;
+  showFps: boolean;
+  hudCorner: 'top-right' | 'top-left';
+}
+
+export interface FrameGenHudMetrics {
+  baseFps: number;
+  outputFps: number;
+  frameTimeMs: number;
+  gpuLoad: number;
+  gpuTemp: number | null;
+  cpuLoad: number;
+  modeLabel: string;
+  scaleLabel: string;
+  windowTitle: string;
 }
 
 export interface FrameGenEnvironment {
@@ -205,6 +240,8 @@ export interface FrameGenEnvironment {
   gpuName: string;
   isScalingActive: boolean;
   scaledWindowTitle: string | null;
+  hudActive?: boolean;
+  latestMetrics?: FrameGenHudMetrics | null;
 }
 
 export interface JunkCategory {

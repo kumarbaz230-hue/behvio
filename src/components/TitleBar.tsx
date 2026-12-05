@@ -33,7 +33,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         <div className="flex items-baseline gap-2">
           <span className="font-black tracking-[0.14em] text-sm text-white">BEHVIO</span>
           <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/25">
-            v1.0
+            v1.1
           </span>
         </div>
       </div>
