@@ -21,6 +21,7 @@ import {
   UpscalerManifestCatalog,
 } from '../types/behvio';
 import { LangCode, TranslationDict, tx } from '../i18n/translations';
+import { pageCache } from '../utils/pageCache';
 
 interface UpscalerHubProps {
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -125,9 +126,11 @@ function getTechGuide(
 }
 
 export const UpscalerHub: React.FC<UpscalerHubProps> = ({ onNotify, lang, t }) => {
-  const [entries, setEntries] = useState<UpscalerEntry[]>([]);
-  const [manifest, setManifest] = useState<UpscalerManifestCatalog | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [entries, setEntries] = useState<UpscalerEntry[]>(() => pageCache.upscalerEntries || []);
+  const [manifest, setManifest] = useState<UpscalerManifestCatalog | null>(
+    () => pageCache.upscalerManifest
+  );
+  const [loading, setLoading] = useState(() => !pageCache.upscalerEntries);
   const [manifestLoading, setManifestLoading] = useState(false);
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [selectedVersions, setSelectedVersions] = useState<Record<string, string>>({});
@@ -140,8 +143,12 @@ export const UpscalerHub: React.FC<UpscalerHubProps> = ({ onNotify, lang, t }) =
         window.behvio.upscaler.scan(),
         window.behvio.upscaler.fetchManifest(forceManifest).catch(() => null),
       ]);
+      pageCache.upscalerEntries = list;
       setEntries(list);
-      if (cat) setManifest(cat);
+      if (cat) {
+        pageCache.upscalerManifest = cat;
+        setManifest(cat);
+      }
     } finally {
       setLoading(false);
     }
@@ -179,7 +186,9 @@ export const UpscalerHub: React.FC<UpscalerHubProps> = ({ onNotify, lang, t }) =
   };
 
   useEffect(() => {
-    loadAll(false);
+    if (!pageCache.upscalerEntries) {
+      loadAll(false);
+    }
   }, []);
 
   const groupedGames = useMemo<GroupedGameUpscaler[]>(() => {

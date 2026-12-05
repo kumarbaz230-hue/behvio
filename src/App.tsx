@@ -14,6 +14,7 @@ import { AppUninstaller } from './pages/AppUninstaller';
 import { NetworkRadar } from './pages/NetworkRadar';
 import { Settings } from './pages/Settings';
 import { LangCode, TRANSLATIONS, tx } from './i18n/translations';
+import { pageCache } from './utils/pageCache';
 import {
   BoosterState,
   HardwareAuditReport,
@@ -198,6 +199,24 @@ export default function App() {
   useEffect(() => {
     const tInit = setTimeout(() => {
       loadInitial();
+      // Pre-warm Network radar + FrameGen in background during intro so tab switches are 0ms!
+      if (window.behvio) {
+        Promise.all([
+          window.behvio.network.pingServers(),
+          window.behvio.network.getStatus(),
+        ])
+          .then(([p, s]) => {
+            pageCache.networkPings = p;
+            pageCache.networkStatus = s;
+          })
+          .catch(() => {});
+        window.behvio.framegen
+          .getEnv()
+          .then((env) => {
+            pageCache.frameGenEnv = env;
+          })
+          .catch(() => {});
+      }
     }, 600);
     const tGames = setTimeout(() => {
       scanGames();

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { AutoPatchGameItem, CommunityPatchRepo } from '../types/behvio';
 import { LangCode, tx } from '../i18n/translations';
+import { pageCache } from '../utils/pageCache';
 
 interface PatchHubProps {
   lang: LangCode;
@@ -27,12 +28,14 @@ const PATCH_LANGS = [
 
 export const PatchHub: React.FC<PatchHubProps> = ({ lang, onNotify }) => {
   const [targetLang, setTargetLang] = useState('tr');
-  const [patchGames, setPatchGames] = useState<AutoPatchGameItem[]>([]);
-  const [scanningPatches, setScanningPatches] = useState(true);
+  const [patchGames, setPatchGames] = useState<AutoPatchGameItem[]>(() => pageCache.patchGames || []);
+  const [scanningPatches, setScanningPatches] = useState(() => !pageCache.patchGames);
   const [busyPatchId, setBusyPatchId] = useState<string | null>(null);
 
   const [patchSearch, setPatchSearch] = useState('');
-  const [communityRepos, setCommunityRepos] = useState<CommunityPatchRepo[]>([]);
+  const [communityRepos, setCommunityRepos] = useState<CommunityPatchRepo[]>(
+    () => pageCache.communityPatches || []
+  );
   const [searchingCommunity, setSearchingCommunity] = useState(false);
   const [busyCommunityId, setBusyCommunityId] = useState<number | null>(null);
 
@@ -40,6 +43,7 @@ export const PatchHub: React.FC<PatchHubProps> = ({ lang, onNotify }) => {
     setScanningPatches(true);
     try {
       const list = await window.behvio.autopatch.scan();
+      pageCache.patchGames = list;
       setPatchGames(list);
     } finally {
       setScanningPatches(false);
@@ -49,7 +53,9 @@ export const PatchHub: React.FC<PatchHubProps> = ({ lang, onNotify }) => {
   const handleSearchCommunity = async (qOverride?: string) => {
     setSearchingCommunity(true);
     try {
-      const list = await window.behvio.autopatch.searchCommunity(qOverride ?? patchSearch);
+      const q = qOverride ?? patchSearch;
+      const list = await window.behvio.autopatch.searchCommunity(q);
+      if (!q) pageCache.communityPatches = list;
       setCommunityRepos(list);
     } finally {
       setSearchingCommunity(false);
@@ -57,8 +63,8 @@ export const PatchHub: React.FC<PatchHubProps> = ({ lang, onNotify }) => {
   };
 
   useEffect(() => {
-    loadPatchGames();
-    handleSearchCommunity('');
+    if (!pageCache.patchGames) loadPatchGames();
+    if (!pageCache.communityPatches) handleSearchCommunity('');
   }, []);
 
   const handleInstallPatch = async (g: AutoPatchGameItem) => {

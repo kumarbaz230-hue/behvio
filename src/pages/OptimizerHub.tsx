@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { GamingTweaksState, JunkCategory, StartupAppItem } from '../types/behvio';
 import { LangCode, tx } from '../i18n/translations';
+import { pageCache } from '../utils/pageCache';
 
 interface OptimizerHubProps {
   lang: LangCode;
@@ -37,11 +38,13 @@ type TweakKey =
   | 'tcpNoDelay';
 
 export const OptimizerHub: React.FC<OptimizerHubProps> = ({ lang, onNotify }) => {
-  const [junk, setJunk] = useState<JunkCategory[]>([]);
-  const [selectedJunk, setSelectedJunk] = useState<string[]>([]);
-  const [startups, setStartups] = useState<StartupAppItem[]>([]);
-  const [tweaks, setTweaks] = useState<GamingTweaksState | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [junk, setJunk] = useState<JunkCategory[]>(() => pageCache.optimizerJunk || []);
+  const [selectedJunk, setSelectedJunk] = useState<string[]>(() =>
+    (pageCache.optimizerJunk || []).filter((x) => x.sizeMB > 0).map((x) => x.id)
+  );
+  const [startups, setStartups] = useState<StartupAppItem[]>(() => pageCache.optimizerStartups || []);
+  const [tweaks, setTweaks] = useState<GamingTweaksState | null>(() => pageCache.optimizerTweaks);
+  const [loading, setLoading] = useState(() => !pageCache.optimizerTweaks);
   const [cleaning, setCleaning] = useState(false);
   const [purgingRam, setPurgingRam] = useState(false);
   const [applyingBundle, setApplyingBundle] = useState(false);
@@ -56,6 +59,9 @@ export const OptimizerHub: React.FC<OptimizerHubProps> = ({ lang, onNotify }) =>
         window.behvio.optimizer.listStartup(),
         window.behvio.optimizer.getTweaks(),
       ]);
+      pageCache.optimizerJunk = j;
+      pageCache.optimizerStartups = s;
+      pageCache.optimizerTweaks = tw;
       setJunk(j);
       setSelectedJunk(j.filter((x) => x.sizeMB > 0).map((x) => x.id));
       setStartups(s);
@@ -66,7 +72,9 @@ export const OptimizerHub: React.FC<OptimizerHubProps> = ({ lang, onNotify }) =>
   };
 
   useEffect(() => {
-    loadAll();
+    if (!pageCache.optimizerTweaks) {
+      loadAll();
+    }
   }, []);
 
   const totalSelectedMB =

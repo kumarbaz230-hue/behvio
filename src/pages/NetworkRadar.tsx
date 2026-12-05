@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { NetworkStatusReport, RouteOptimizeResult, ServerPingResult } from '../types/behvio';
 import { LangCode, TranslationDict, tx } from '../i18n/translations';
+import { pageCache } from '../utils/pageCache';
 
 interface NetworkRadarProps {
   t: TranslationDict;
@@ -64,13 +65,13 @@ const COUNTRY_OPTIONS: Array<{
   },
   {
     id: 'nl-ams',
-    flag: '🇳🇱',
+    flag: '🇮🇪',
     label: {
-      tr: 'Hollanda — Amsterdam',
-      en: 'Netherlands — Amsterdam',
-      de: 'Niederlande — Amsterdam',
-      es: 'Países Bajos — Ámsterdam',
-      ru: 'Нидерланды — Амстердам',
+      tr: 'İrlanda — Batı EU',
+      en: 'Ireland — West EU',
+      de: 'Irland — West-EU',
+      es: 'Irlanda — Oeste EU',
+      ru: 'Ирландия — Зап. Европа',
     },
   },
   {
@@ -86,13 +87,13 @@ const COUNTRY_OPTIONS: Array<{
   },
   {
     id: 'pl-waw',
-    flag: '🇵🇱',
+    flag: '🇨🇭',
     label: {
-      tr: 'Polonya — Varşova',
-      en: 'Poland — Warsaw',
-      de: 'Polen — Warschau',
-      es: 'Polonia — Varsovia',
-      ru: 'Польша — Варшава',
+      tr: 'İsviçre — Zürih',
+      en: 'Switzerland — Zurich',
+      de: 'Schweiz — Zürich',
+      es: 'Suiza — Zúrich',
+      ru: 'Швейцария — Цюрих',
     },
   },
   {
@@ -119,13 +120,13 @@ const COUNTRY_OPTIONS: Array<{
   },
   {
     id: 'bh-me',
-    flag: '🇧🇭',
+    flag: '🇮🇹',
     label: {
-      tr: 'Orta Doğu — Bahreyn',
-      en: 'Middle East — Bahrain',
-      de: 'Naher Osten — Bahrain',
-      es: 'Oriente Medio — Baréin',
-      ru: 'Ближний Восток — Бахрейн',
+      tr: 'İtalya — Milano',
+      en: 'Italy — Milan',
+      de: 'Italien — Mailand',
+      es: 'Italia — Milán',
+      ru: 'Италия — Милан',
     },
   },
   {
@@ -142,13 +143,17 @@ const COUNTRY_OPTIONS: Array<{
 ];
 
 export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify }) => {
-  const [pings, setPings] = useState<ServerPingResult[]>([]);
-  const [status, setStatus] = useState<NetworkStatusReport | null>(null);
+  const [pings, setPings] = useState<ServerPingResult[]>(() => pageCache.networkPings || []);
+  const [status, setStatus] = useState<NetworkStatusReport | null>(() => pageCache.networkStatus);
   const [testing, setTesting] = useState(false);
   const [togglingDpi, setTogglingDpi] = useState(false);
 
-  const [selectedRegion, setSelectedRegion] = useState<string>('fr-par');
-  const [useBackbone, setUseBackbone] = useState<boolean>(false);
+  const [selectedRegion, setSelectedRegion] = useState<string>(
+    () => pageCache.networkStatus?.activeRouteRegionId || 'fr-par'
+  );
+  const [useBackbone, setUseBackbone] = useState<boolean>(
+    () => Boolean(pageCache.networkStatus?.warpConnected)
+  );
   const [optimizingRoute, setOptimizingRoute] = useState<boolean>(false);
   const [routeResult, setRouteResult] = useState<RouteOptimizeResult | null>(null);
 
@@ -159,6 +164,8 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
         window.behvio.network.pingServers(),
         window.behvio.network.getStatus(),
       ]);
+      pageCache.networkPings = pingRes;
+      pageCache.networkStatus = statusRes;
       setPings(pingRes);
       setStatus(statusRes);
       if (statusRes.activeRouteRegionId) {
@@ -173,7 +180,9 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
   };
 
   useEffect(() => {
-    runFullTest();
+    if (!pageCache.networkPings || !pageCache.networkStatus) {
+      runFullTest();
+    }
   }, []);
 
   const handleToggleDpi = async () => {

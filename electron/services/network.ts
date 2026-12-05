@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import net from 'net';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import dns from 'dns/promises';
@@ -19,17 +20,23 @@ function getNetShieldDir(): string {
   return path.join(app.getAppPath(), 'resources', 'netshield');
 }
 
-export const REGION_SERVERS = [
-  { id: 'tr-ist', game: 'Türkiye Hub', region: 'İstanbul (TR)', host: 'tr.leagueoflegends.com' },
-  { id: 'de-fra', game: 'Almanya Hub', region: 'Frankfurt (DE)', host: 'ec2.eu-central-1.amazonaws.com' },
-  { id: 'fr-par', game: 'Fransa Hub', region: 'Paris (FR)', host: 'ec2.eu-west-3.amazonaws.com' },
-  { id: 'nl-ams', game: 'Hollanda Hub', region: 'Amsterdam (NL)', host: 'euw.leagueoflegends.com' },
-  { id: 'gb-lon', game: 'İngiltere Hub', region: 'Londra (UK)', host: 'ec2.eu-west-2.amazonaws.com' },
-  { id: 'pl-waw', game: 'Polonya Hub', region: 'Varşova (PL)', host: 'eune.leagueoflegends.com' },
-  { id: 'at-vie', game: 'Avusturya Hub', region: 'Viyana (AT)', host: '146.66.155.1' },
-  { id: 'se-sto', game: 'İsveç Hub', region: 'Stokholm (SE)', host: 'ec2.eu-north-1.amazonaws.com' },
-  { id: 'bh-me', game: 'Orta Doğu Hub', region: 'Bahreyn (ME)', host: 'ec2.me-south-1.amazonaws.com' },
-  { id: 'us-nyc', game: 'ABD Doğu Hub', region: 'Virginia / NY (US)', host: 'ec2.us-east-1.amazonaws.com' },
+export const REGION_SERVERS: Array<{
+  id: string;
+  game: string;
+  region: string;
+  host: string;
+  probe: 'tcp443' | 'icmp';
+}> = [
+  { id: 'tr-ist', game: 'Türkiye Hub', region: 'İstanbul (TR)', host: '1.1.1.1', probe: 'tcp443' },
+  { id: 'de-fra', game: 'Almanya Hub', region: 'Frankfurt (DE)', host: 'ec2.eu-central-1.amazonaws.com', probe: 'tcp443' },
+  { id: 'fr-par', game: 'Fransa Hub', region: 'Paris (FR)', host: 'ec2.eu-west-3.amazonaws.com', probe: 'tcp443' },
+  { id: 'nl-ams', game: 'İrlanda / Batı EU', region: 'Amsterdam / Batı (EU)', host: 'ec2.eu-west-1.amazonaws.com', probe: 'tcp443' },
+  { id: 'gb-lon', game: 'İngiltere Hub', region: 'Londra (UK)', host: 'ec2.eu-west-2.amazonaws.com', probe: 'tcp443' },
+  { id: 'pl-waw', game: 'Orta Avrupa Hub', region: 'Zürih / Orta (EU)', host: 'ec2.eu-central-2.amazonaws.com', probe: 'tcp443' },
+  { id: 'at-vie', game: 'Avusturya Hub', region: 'Viyana (AT)', host: '146.66.155.1', probe: 'icmp' },
+  { id: 'se-sto', game: 'İsveç Hub', region: 'Stokholm (SE)', host: 'ec2.eu-north-1.amazonaws.com', probe: 'tcp443' },
+  { id: 'bh-me', game: 'Güney Avrupa Hub', region: 'Milano (IT)', host: 'ec2.eu-south-1.amazonaws.com', probe: 'tcp443' },
+  { id: 'us-nyc', game: 'ABD Doğu Hub', region: 'Virginia / NY (US)', host: 'ec2.us-east-1.amazonaws.com', probe: 'tcp443' },
 ];
 
 const IXP_GATEWAYS = [
@@ -75,7 +82,7 @@ async function isWarpConnectedFast(): Promise<boolean> {
   if (!fs.existsSync(WARP_CLI_PATH)) return false;
   try {
     const { stdout } = await execFileAsync(WARP_CLI_PATH, ['status'], {
-      timeout: 3000,
+      timeout: 2500,
       windowsHide: true,
       encoding: 'utf8',
     });
@@ -85,7 +92,57 @@ async function isWarpConnectedFast(): Promise<boolean> {
   }
 }
 
-async function pingHost(host: string): Promise<{
+function tcpConnectOnce(host: string, port = 443, timeoutMs = 1100): Promise<number | null> {
+  return new Promise((resolve) => {
+    const start = performance.now();
+    const socket = net.createConnection({ host, port });
+    let done = false;
+
+    const finish = (val: number | null) => {
+      if (done) return;
+      done = true;
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(val);
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(Math.max(1, Math.round(performance.now() - start))));
+    socket.once('timeout', () => finish(null));
+    socket.once('error', () => finish(null));
+  });
+}
+
+async function measureTcpHost(host: string): Promise<{
+  avgMs: number | null;
+  minMs: number | null;
+  maxMs: number | null;
+  jitterMs: number | null;
+  lossPercent: number;
+}> {
+  const times: number[] = [];
+  const attempts = 3;
+  for (let i = 0; i < attempts; i++) {
+    const ms = await tcpConnectOnce(host, 443, 1100);
+    if (ms !== null) times.push(ms);
+  }
+  const received = times.length;
+  const lossPercent = Math.round(((attempts - received) / attempts) * 100);
+  if (received === 0) {
+    return { avgMs: null, minMs: null, maxMs: null, jitterMs: null, lossPercent: 100 };
+  }
+  const minMs = Math.min(...times);
+  const maxMs = Math.max(...times);
+  const avgMs = Math.round(times.reduce((a, b) => a + b, 0) / received);
+  let jitterSum = 0;
+  for (let i = 1; i < times.length; i++) {
+    jitterSum += Math.abs(times[i] - times[i - 1]);
+  }
+  const jitterMs = times.length > 1 ? Math.round((jitterSum / (times.length - 1)) * 10) / 10 : 0;
+  return { avgMs, minMs, maxMs, jitterMs, lossPercent };
+}
+
+async function measureIcmpHost(host: string): Promise<{
   avgMs: number | null;
   minMs: number | null;
   maxMs: number | null;
@@ -93,8 +150,8 @@ async function pingHost(host: string): Promise<{
   lossPercent: number;
 }> {
   try {
-    const { stdout } = await execFileAsync('ping.exe', ['-n', '4', '-w', '1500', host], {
-      timeout: 8000,
+    const { stdout } = await execFileAsync('ping.exe', ['-n', '2', '-w', '800', host], {
+      timeout: 3000,
       windowsHide: true,
       encoding: 'utf8',
     });
@@ -106,43 +163,43 @@ async function pingHost(host: string): Promise<{
       times.push(Number(match[1]));
     }
 
-    const sent = 4;
+    const sent = 2;
     const received = times.length;
     const lossPercent = Math.round(((sent - received) / sent) * 100);
-
     if (received === 0) {
       return { avgMs: null, minMs: null, maxMs: null, jitterMs: null, lossPercent: 100 };
     }
-
     const minMs = Math.min(...times);
     const maxMs = Math.max(...times);
     const avgMs = Math.round(times.reduce((a, b) => a + b, 0) / received);
-    let jitterSum = 0;
-    for (let i = 1; i < times.length; i++) {
-      jitterSum += Math.abs(times[i] - times[i - 1]);
-    }
-    const jitterMs = times.length > 1 ? Math.round((jitterSum / (times.length - 1)) * 10) / 10 : 0;
-
+    const jitterMs = times.length > 1 ? Math.abs(times[1] - times[0]) : 0;
     return { avgMs, minMs, maxMs, jitterMs, lossPercent };
   } catch {
     return { avgMs: null, minMs: null, maxMs: null, jitterMs: null, lossPercent: 100 };
   }
 }
 
+async function probeTarget(srv: (typeof REGION_SERVERS)[0]) {
+  return srv.probe === 'icmp' ? measureIcmpHost(srv.host) : measureTcpHost(srv.host);
+}
+
 function classifyPing(avgMs: number | null, lossPercent: number): ServerPingResult['quality'] {
   if (avgMs === null || lossPercent >= 50) return 'Erişilemedi';
-  if (avgMs <= 28 && lossPercent === 0) return 'Mükemmel';
-  if (avgMs <= 62 && lossPercent === 0) return 'İyi';
-  if (avgMs <= 105) return 'Orta';
+  if (avgMs <= 30 && lossPercent === 0) return 'Mükemmel';
+  if (avgMs <= 65 && lossPercent === 0) return 'İyi';
+  if (avgMs <= 115) return 'Orta';
   return 'Kötü';
 }
 
 export async function pingGameServers(): Promise<ServerPingResult[]> {
   return Promise.all(
     REGION_SERVERS.map(async (srv) => {
-      const stats = await pingHost(srv.host);
+      const stats = await probeTarget(srv);
       return {
-        ...srv,
+        id: srv.id,
+        game: srv.game,
+        region: srv.region,
+        host: srv.host,
         ...stats,
         quality: classifyPing(stats.avgMs, stats.lossPercent),
       };
@@ -181,7 +238,7 @@ export async function getNetworkStatus(): Promise<NetworkStatusReport> {
         stab = $stab
       } | ConvertTo-Json -Compress
     `,
-      8000
+      6000
     ),
     isNetShieldRunningFast(),
     isWarpConnectedFast(),
@@ -254,12 +311,11 @@ async function pickFastestGatewayForHost(targetHost: string): Promise<(typeof IX
           resolver.resolve4(
             /^\d+\.\d+\.\d+\.\d+$/.test(targetHost) ? 'cloudflare.com' : targetHost
           ),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500)),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1200)),
         ]);
         const resolveMs = performance.now() - t0;
-        const p = await pingHost(gw.primary);
-        const totalScore = (p.avgMs ?? 120) + resolveMs * 0.35;
-        return { gw, score: totalScore };
+        const tcpMs = await tcpConnectOnce(gw.primary, 443, 800);
+        return { gw, score: (tcpMs ?? 90) + resolveMs * 0.4 };
       } catch {
         return { gw, score: 9999 };
       }
@@ -275,8 +331,10 @@ export async function optimizeCountryRoute(
   useBackboneTunnel: boolean
 ): Promise<RouteOptimizeResult> {
   const target = REGION_SERVERS.find((r) => r.id === regionId) || REGION_SERVERS[0];
-  const before = await pingHost(target.host);
-  const bestGw = await pickFastestGatewayForHost(target.host);
+  const [before, bestGw] = await Promise.all([
+    probeTarget(target),
+    pickFastestGatewayForHost(target.host),
+  ]);
 
   const safeAlias = interfaceAlias.replace(/[^a-zA-Z0-9\s._()-]/g, '').trim();
   const dnsSetCmd = safeAlias
@@ -286,15 +344,12 @@ export async function optimizeCountryRoute(
     ? `Disable-NetAdapterRsc -Name '${safeAlias}' -ErrorAction SilentlyContinue`
     : `Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Disable-NetAdapterRsc -ErrorAction SilentlyContinue`;
 
-  const msiCachePath = path.join(getCacheDir('tmp'), 'Behvio_Backbone_Tunnel.msi').replace(/'/g, "''");
-
   const warpBlock = useBackboneTunnel
     ? `
 $warpExe = 'C:\\Program Files\\Cloudflare\\Cloudflare WARP\\warp-cli.exe'
 if (!(Test-Path $warpExe)) {
   try {
-    Invoke-WebRequest -Uri 'https://1111-releases.cloudflareclient.com/win/Cloudflare_WARP_Release-x64.msi' -OutFile '${msiCachePath}' -UseBasicParsing
-    Start-Process msiexec.exe -Wait -WindowStyle Hidden -ArgumentList @('/i', '${msiCachePath}', '/qn', '/norestart')
+    winget install --id Cloudflare.Warp -e --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
     Start-Sleep -Seconds 2
   } catch {}
 }
@@ -346,12 +401,12 @@ ${rscCmd}
 arp -d * 2>&1 | Out-Null
 ipconfig /flushdns | Out-Null
 
-# 5. Optional Anycast Fiber Backbone Tunnel (fixes 300-400ms broken ISP peering)
+# 5. Optional Anycast Fiber Backbone Tunnel (via winget/warp-cli)
 ${warpBlock}
 exit 0
 `;
 
-  const ok = await runElevatedScriptFile(psScript, useBackboneTunnel ? 120000 : 35000);
+  const ok = await runElevatedScriptFile(psScript, useBackboneTunnel ? 90000 : 25000);
   if (!ok) {
     return {
       ok: false,
@@ -360,8 +415,13 @@ exit 0
   }
 
   saveActiveRouteRegion(target.id);
-  const tunnelActive = await isWarpConnectedFast();
-  const after = await pingHost(target.host);
+  const [tunnelActive, after] = await Promise.all([isWarpConnectedFast(), probeTarget(target)]);
+
+  const tunnelNote = useBackboneTunnel
+    ? tunnelActive
+      ? ' + Omurga Tüneli Aktif'
+      : ' (Omurga tüneli kurulu değil, yerel DSCP 46 + IXP uygulandı)'
+    : '';
 
   return {
     ok: true,
@@ -372,7 +432,7 @@ exit 0
     afterJitter: after.jitterMs,
     gatewayUsed: bestGw.name,
     tunnelActive,
-    message: `${target.region} rotası optimize edildi (${bestGw.name}${tunnelActive ? ' + Omurga Tüneli' : ''}) • Ping: ${after.avgMs ?? '--'} ms`,
+    message: `${target.region} optimize edildi (${bestGw.name}${tunnelNote}) • ${before.avgMs ?? '--'} ms → ${after.avgMs ?? '--'} ms`,
   };
 }
 
@@ -410,7 +470,7 @@ ipconfig /flushdns | Out-Null
 exit 0
 `;
 
-  const ok = await runElevatedScriptFile(psScript, 30000);
+  const ok = await runElevatedScriptFile(psScript, 25000);
   if (ok) {
     saveActiveRouteRegion(null);
     return {

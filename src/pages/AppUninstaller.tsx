@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ForceRemovePreview, InstalledProgramItem } from '../types/behvio';
 import { LangCode, tx } from '../i18n/translations';
+import { pageCache } from '../utils/pageCache';
 
 interface AppUninstallerProps {
   lang: LangCode;
@@ -20,8 +21,10 @@ interface AppUninstallerProps {
 }
 
 export const AppUninstaller: React.FC<AppUninstallerProps> = ({ lang, onNotify }) => {
-  const [programs, setPrograms] = useState<InstalledProgramItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [programs, setPrograms] = useState<InstalledProgramItem[]>(
+    () => pageCache.uninstallerPrograms || []
+  );
+  const [loading, setLoading] = useState(() => !pageCache.uninstallerPrograms);
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<'size' | 'name'>('size');
   const [preview, setPreview] = useState<ForceRemovePreview | null>(null);
@@ -32,6 +35,7 @@ export const AppUninstaller: React.FC<AppUninstallerProps> = ({ lang, onNotify }
     setLoading(true);
     try {
       const list = await window.behvio.uninstaller.list();
+      pageCache.uninstallerPrograms = list;
       setPrograms(list);
     } finally {
       setLoading(false);
@@ -39,7 +43,9 @@ export const AppUninstaller: React.FC<AppUninstallerProps> = ({ lang, onNotify }
   };
 
   useEffect(() => {
-    loadPrograms();
+    if (!pageCache.uninstallerPrograms) {
+      loadPrograms();
+    }
   }, []);
 
   const filtered = useMemo(() => {

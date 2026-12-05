@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { FrameGenEnvironment, FrameGenHudMetrics, FrameGenOptions } from '../types/behvio';
 import { LangCode, tx } from '../i18n/translations';
+import { pageCache } from '../utils/pageCache';
 
 interface FrameGenStudioProps {
   lang: LangCode;
@@ -43,8 +44,10 @@ const ToggleRow: React.FC<ToggleRowProps> = ({ label, checked, onChange }) => (
 );
 
 export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }) => {
-  const [env, setEnv] = useState<FrameGenEnvironment | null>(null);
-  const [liveHud, setLiveHud] = useState<FrameGenHudMetrics | null>(null);
+  const [env, setEnv] = useState<FrameGenEnvironment | null>(() => pageCache.frameGenEnv);
+  const [liveHud, setLiveHud] = useState<FrameGenHudMetrics | null>(
+    () => pageCache.frameGenEnv?.latestMetrics || null
+  );
   const [countdown, setCountdown] = useState<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -79,6 +82,7 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
 
   const loadEnv = useCallback(async () => {
     const data = await window.behvio.framegen.getEnv();
+    pageCache.frameGenEnv = data;
     setEnv(data);
     if (data.latestMetrics) setLiveHud(data.latestMetrics);
   }, []);
