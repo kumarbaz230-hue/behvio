@@ -36,6 +36,10 @@ export const REGION_SERVERS: Array<{
   { id: 'se-sto', game: 'İsveç Hub', region: 'Stokholm (SE)', host: 'ec2.eu-north-1.amazonaws.com', probe: 'tcp443' },
   { id: 'bh-me', game: 'İtalya Hub', region: 'Milano (IT)', host: 'ec2.eu-south-1.amazonaws.com', probe: 'tcp443' },
   { id: 'us-nyc', game: 'ABD Doğu Hub', region: 'Virginia / NY (US)', host: 'ec2.us-east-1.amazonaws.com', probe: 'tcp443' },
+  { id: 'sa-ruh', game: 'Suudi Arabistan Hub', region: 'Riyad (SA)', host: 'ec2.me-central-1.amazonaws.com', probe: 'tcp443' },
+  { id: 'in-bom', game: 'Hindistan Hub', region: 'Mumbai (IN)', host: 'ec2.ap-south-1.amazonaws.com', probe: 'tcp443' },
+  { id: 'za-cpt', game: 'Güney Afrika Hub', region: 'Cape Town (ZA)', host: 'ec2.af-south-1.amazonaws.com', probe: 'tcp443' },
+  { id: 'jp-tyo', game: 'Japonya Hub', region: 'Tokyo (JP)', host: 'ec2.ap-northeast-1.amazonaws.com', probe: 'tcp443' },
 ];
 
 const IXP_GATEWAYS = [

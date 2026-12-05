@@ -1,10 +1,14 @@
 ﻿import fs from 'fs';
 import path from 'path';
-import { ChildProcess, spawn } from 'child_process';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { app, BrowserWindow, screen } from 'electron';
 import { FrameGenEnvironment, FrameGenHudMetrics, FrameGenOptions } from '../types';
+import { getCacheDir } from '../paths';
 import { getLiveTelemetry, getStaticHardwareInfo } from './hardware';
 import { runPowerShellUtf8 } from './ps';
+
+const execFileAsync = promisify(execFile);
 
 interface ScaledWindowState {
   hwnd: string;
@@ -17,11 +21,13 @@ interface ScaledWindowState {
   height: number;
 }
 
+const PRESENTMON_CSV = getCacheDir('tmp', 'behvio_presentmon.csv');
+
 let activeScaledWindow: ScaledWindowState | null = null;
 let hudWindow: BrowserWindow | null = null;
 let hudInterval: ReturnType<typeof setInterval> | null = null;
-let presentMonProc: ChildProcess | null = null;
-let recentPresentMs: number[] = [];
+let trackedPid: number | null = null;
+let presentMonStarted = false;
 let latestMetrics: FrameGenHudMetrics | null = null;
 let mainNotifyCb: ((metrics: FrameGenHudMetrics | null) => void) | null = null;
 
@@ -45,59 +51,154 @@ function getPresentMonPath(): string {
   return path.join(app.getAppPath(), 'resources', 'presentmon', 'PresentMon.exe');
 }
 
-function startPresentMonForPid(pid: number) {
-  stopPresentMon();
-  recentPresentMs = [];
-  const exe = getPresentMonPath();
-  if (!fs.existsSync(exe) || !pid) return;
-
+async function isPresentMonRunning(): Promise<boolean> {
   try {
-    presentMonProc = spawn(
-      exe,
-      ['--process_id', String(pid), '--output_stdout', '--no_console_stats', '--v1_metrics'],
-      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
+    const { stdout } = await execFileAsync(
+      'tasklist.exe',
+      ['/FI', 'IMAGENAME eq PresentMon.exe', '/NH'],
+      { timeout: 2000, windowsHide: true, encoding: 'utf8' }
     );
-    let headerIdx = -1;
-    let partial = '';
-
-    presentMonProc.stdout?.on('data', (chunk: Buffer) => {
-      partial += chunk.toString('utf8');
-      const lines = partial.split(/\r?\n/);
-      partial = lines.pop() || '';
-
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const cols = line.split(',');
-        if (headerIdx === -1) {
-          const idx = cols.findIndex((c) => /msBetweenPresents/i.test(c));
-          if (idx >= 0) headerIdx = idx;
-          continue;
-        }
-        const val = parseFloat(cols[headerIdx] || '');
-        if (!Number.isNaN(val) && val > 0.5 && val < 500) {
-          recentPresentMs.push(val);
-          if (recentPresentMs.length > 90) {
-            recentPresentMs = recentPresentMs.slice(-60);
-          }
-        }
-      }
-    });
-    presentMonProc.on('error', () => {});
+    return /PresentMon\.exe/i.test(stdout);
   } catch {
-    presentMonProc = null;
+    return false;
   }
 }
 
-function stopPresentMon() {
-  if (presentMonProc) {
-    try {
-      presentMonProc.kill();
-    } catch {
-      // ignore
-    }
-    presentMonProc = null;
+async function startElevatedPresentMon(pid: number | null) {
+  const exe = getPresentMonPath();
+  if (!fs.existsSync(exe)) return;
+
+  trackedPid = pid;
+  fs.mkdirSync(path.dirname(PRESENTMON_CSV), { recursive: true });
+  try {
+    if (fs.existsSync(PRESENTMON_CSV)) fs.unlinkSync(PRESENTMON_CSV);
+  } catch {
+    // ignore
   }
-  recentPresentMs = [];
+
+  const exeEsc = exe.replace(/'/g, "''");
+  const csvEsc = PRESENTMON_CSV.replace(/'/g, "''");
+  const pidArgs =
+    pid && pid > 0
+      ? `'--process_id','${pid}','--output_file','${csvEsc}','--no_console_stats','--v1_metrics'`
+      : `'--output_file','${csvEsc}','--no_console_stats','--v1_metrics'`;
+
+  const psScript = `
+$ErrorActionPreference = 'SilentlyContinue'
+Get-Process -Name 'PresentMon' | Stop-Process -Force
+Start-Sleep -Milliseconds 100
+Start-Process -FilePath '${exeEsc}' -ArgumentList @(${pidArgs}) -WindowStyle Hidden
+exit 0
+`;
+  const tmpPs = getCacheDir('tmp', 'behvio_pm_start.ps1');
+  fs.writeFileSync(tmpPs, psScript, 'utf8');
+
+  const launcher = `
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    try {
+      if ($isAdmin) {
+        & '${tmpPs.replace(/'/g, "''")}'
+      } else {
+        Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${tmpPs.replace(/'/g, "''")}')
+      }
+      Write-Output 'OK'
+    } catch {
+      Write-Output 'CANCELLED'
+    }
+  `;
+  const out = await runPowerShellUtf8(launcher, 15000);
+  presentMonStarted = out.includes('OK') || (await isPresentMonRunning());
+}
+
+function stopElevatedPresentMon() {
+  presentMonStarted = false;
+  trackedPid = null;
+  isPresentMonRunning().then((alive) => {
+    if (!alive) return;
+    const cmd = `Get-Process -Name 'PresentMon' -ErrorAction SilentlyContinue | Stop-Process -Force`;
+    runPowerShellUtf8(
+      `
+      $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+      if ($isAdmin) { ${cmd} }
+      else { try { Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList @('-NoProfile','-Command','${cmd}') } catch {} }
+      `,
+      5000
+    ).catch(() => {});
+  });
+}
+
+function readLiveFrameTimesFromCsv(): { fps: number; frameTimeMs: number } | null {
+  try {
+    if (!fs.existsSync(PRESENTMON_CSV)) return null;
+    const stat = fs.statSync(PRESENTMON_CSV);
+    if (stat.size < 80) return null;
+
+    const fd = fs.openSync(PRESENTMON_CSV, 'r');
+    try {
+      // Read header (first 512 bytes) to find column indices dynamically
+      const headBuf = Buffer.alloc(Math.min(512, stat.size));
+      fs.readSync(fd, headBuf, 0, headBuf.length, 0);
+      const firstLine = headBuf.toString('utf8').split(/\r?\n/)[0] || '';
+      const headers = firstLine.split(',').map((h) => h.trim().toLowerCase());
+      const msIdx = headers.findIndex((h) => h === 'msbetweenpresents');
+      const pidIdx = headers.findIndex((h) => h === 'processid');
+      const appIdx = headers.findIndex((h) => h === 'application');
+      if (msIdx < 0) return null;
+
+      // Tail last 16 KB for most recent frames
+      const tailSize = Math.min(16384, stat.size);
+      const tailBuf = Buffer.alloc(tailSize);
+      fs.readSync(fd, tailBuf, 0, tailSize, Math.max(0, stat.size - tailSize));
+      const lines = tailBuf.toString('utf8').split(/\r?\n/).filter((l) => l.includes(','));
+
+      const slice = lines.slice(-60);
+      // Pick non-DWM dominant process when no specific game PID is locked
+      let autoPid: number | null = trackedPid;
+      if (!autoPid && pidIdx >= 0) {
+        const counts = new Map<number, number>();
+        for (const row of slice) {
+          const cols = row.split(',');
+          const appName = (appIdx >= 0 ? cols[appIdx] || '' : '').toLowerCase();
+          if (appName.includes('dwm.exe')) continue;
+          const p = parseInt(cols[pidIdx] || '0', 10);
+          if (p > 0) counts.set(p, (counts.get(p) || 0) + 1);
+        }
+        let bestCount = 0;
+        for (const [p, cnt] of counts.entries()) {
+          if (cnt > bestCount) {
+            bestCount = cnt;
+            autoPid = p;
+          }
+        }
+      }
+
+      const samples: number[] = [];
+      for (const row of slice) {
+        const cols = row.split(',');
+        if (cols.length <= msIdx) continue;
+        if (autoPid && pidIdx >= 0) {
+          const rowPid = parseInt(cols[pidIdx] || '0', 10);
+          if (rowPid !== autoPid) continue;
+        }
+        const val = parseFloat(cols[msIdx] || '');
+        if (!Number.isNaN(val) && val >= 0.5 && val <= 500) {
+          samples.push(val);
+        }
+      }
+
+      if (samples.length < 2) return null;
+      const recent = samples.slice(-24);
+      const avgMs = recent.reduce((a, b) => a + b, 0) / recent.length;
+      return {
+        fps: Math.max(1, Math.round(1000 / avgMs)),
+        frameTimeMs: Math.round(avgMs * 10) / 10,
+      };
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
 }
 
 function formatModeBadges(opts: FrameGenOptions): { modeLabel: string; scaleLabel: string } {
@@ -106,15 +207,15 @@ function formatModeBadges(opts: FrameGenOptions): { modeLabel: string; scaleLabe
       ? `BEHVIO FG 4.5 • X${opts.multiplier}`
       : opts.fgType === 'fg40'
       ? `BEHVIO FG 4.0 • X${opts.multiplier}`
-      : 'DIRECT SCALE';
+      : 'BEHVIO SCALE';
   const scaleMap: Record<FrameGenOptions['scaleType'], string> = {
-    'behvio-ai': 'BEHVIO AI',
-    fsr: 'AMD FSR',
-    nis: 'NVIDIA NIS',
-    integer: 'INTEGER',
+    'behvio-ai': 'SPATIAL',
+    fsr: 'FSR',
+    nis: 'NIS',
+    integer: 'INT',
     off: 'NATIVE',
   };
-  return { modeLabel, scaleLabel: scaleMap[opts.scaleType] || 'BEHVIO AI' };
+  return { modeLabel, scaleLabel: scaleMap[opts.scaleType] || 'SPATIAL' };
 }
 
 function buildHudHtml(): string {
@@ -126,19 +227,20 @@ function buildHudHtml(): string {
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 100%; height: 100%;
-    background: transparent;
+    background: transparent !important;
     overflow: hidden;
-    font-family: 'Segoe UI', system-ui, sans-serif;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
     user-select: none;
   }
+  /* Completely transparent OSD style (ShadowPlay / RivaTuner style) */
   .hud {
-    margin: 6px;
-    padding: 10px 14px;
-    border-radius: 16px;
-    background: linear-gradient(155deg, rgba(10, 14, 26, 0.88) 0%, rgba(18, 12, 34, 0.92) 100%);
-    border: 1px solid rgba(139, 92, 246, 0.45);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-    color: #f8fafc;
+    padding: 6px 10px;
+    background: transparent;
+    color: #ffffff;
+    text-shadow:
+      0 1px 2px rgba(0, 0, 0, 1),
+      0 0 6px rgba(0, 0, 0, 0.98),
+      1px 1px 1px rgba(0, 0, 0, 0.95);
   }
   .top {
     display: flex;
@@ -146,16 +248,12 @@ function buildHudHtml(): string {
     justify-content: space-between;
     gap: 8px;
     font-size: 10px;
-    font-weight: 800;
+    font-weight: 900;
     letter-spacing: 0.08em;
     color: #c4b5fd;
-    padding-bottom: 6px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: 3px;
   }
   .pill {
-    padding: 2px 6px;
-    border-radius: 6px;
-    background: rgba(34, 211, 238, 0.16);
     color: #67e8f9;
     font-size: 9px;
     font-weight: 900;
@@ -164,56 +262,56 @@ function buildHudHtml(): string {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    margin-top: 7px;
+    gap: 12px;
   }
   .fps-main {
     display: flex;
     align-items: baseline;
-    gap: 5px;
+    gap: 4px;
   }
   .fps-val {
-    font-size: 26px;
+    font-size: 28px;
     font-weight: 900;
     line-height: 1;
-    color: #34d399;
+    color: #4ade80;
     font-variant-numeric: tabular-nums;
   }
   .fps-lbl {
     font-size: 10px;
-    font-weight: 800;
-    color: #94a3b8;
+    font-weight: 900;
+    color: #e2e8f0;
   }
   .base-info {
     font-size: 11px;
-    font-weight: 700;
-    color: #cbd5e1;
+    font-weight: 800;
+    color: #f1f5f9;
     font-variant-numeric: tabular-nums;
   }
   .bot {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-top: 6px;
+    margin-top: 3px;
     font-size: 10px;
-    font-weight: 700;
-    color: #94a3b8;
+    font-weight: 800;
+    color: #cbd5e1;
     font-variant-numeric: tabular-nums;
   }
-  .hi { color: #e2e8f0; }
+  .hi { color: #ffffff; }
 </style>
 </head>
 <body>
   <div class="hud">
     <div class="top">
       <span id="mode">⚡ BEHVIO FG 4.5 • X2</span>
-      <span class="pill" id="scale">BEHVIO AI</span>
+      <span class="pill" id="scale">SPATIAL</span>
     </div>
     <div class="mid">
       <div class="fps-main">
         <span class="fps-val" id="outFps">--</span>
         <span class="fps-lbl">FPS</span>
       </div>
-      <div class="base-info" id="baseFps">Taban: -- • -- ms</div>
+      <div class="base-info" id="baseFps">-- • -- ms</div>
     </div>
     <div class="bot">
       <span>GPU <strong class="hi" id="gpu">--%</strong> <span id="temp"></span></span>
@@ -221,15 +319,19 @@ function buildHudHtml(): string {
     </div>
   </div>
   <script>
-    let rafFrames = 0;
-    let lastTs = performance.now();
-    window.__dwmFps = 60;
+    let frameTimes = [];
+    let lastNow = performance.now();
+    window.__rafFps = 0;
+    window.__rafMs = 0;
     function tick(now) {
-      rafFrames++;
-      if (now - lastTs >= 1000) {
-        window.__dwmFps = Math.round((rafFrames * 1000) / (now - lastTs));
-        rafFrames = 0;
-        lastTs = now;
+      const dt = now - lastNow;
+      lastNow = now;
+      if (dt > 0.5 && dt < 250) {
+        frameTimes.push(dt);
+        if (frameTimes.length > 45) frameTimes.shift();
+        const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
+        window.__rafMs = Math.round(avg * 10) / 10;
+        window.__rafFps = Math.max(1, Math.round(1000 / avg));
       }
       requestAnimationFrame(tick);
     }
@@ -253,7 +355,7 @@ function positionHudWindow(corner: 'top-right' | 'top-left') {
   if (!hudWindow || hudWindow.isDestroyed()) return;
   const primary = screen.getPrimaryDisplay();
   const { width } = primary.workAreaSize;
-  const x = corner === 'top-left' ? 14 : Math.max(14, width - 318);
+  const x = corner === 'top-left' ? 14 : Math.max(14, width - 295);
   hudWindow.setPosition(x, 14);
 }
 
@@ -268,10 +370,11 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
 
   if (!hudWindow || hudWindow.isDestroyed()) {
     hudWindow = new BrowserWindow({
-      width: 304,
-      height: 112,
+      width: 280,
+      height: 94,
       frame: false,
       transparent: true,
+      backgroundColor: '#00000000',
       resizable: false,
       movable: false,
       focusable: false,
@@ -291,6 +394,11 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
     positionHudWindow(currentOptions.hudCorner);
   }
 
+  // Launch elevated PresentMon in background if not already running
+  if (!presentMonStarted) {
+    startElevatedPresentMon(activeScaledWindow?.pid ?? null).catch(() => {});
+  }
+
   if (hudInterval) clearInterval(hudInterval);
 
   const hw = await getStaticHardwareInfo();
@@ -299,30 +407,29 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
   const updateTick = async () => {
     if (!hudWindow || hudWindow.isDestroyed()) return;
     try {
-      const live = await getLiveTelemetry();
+      const [live, pmData] = await Promise.all([
+        getLiveTelemetry(),
+        Promise.resolve(readLiveFrameTimesFromCsv()),
+      ]);
+
       let baseFps = 0;
       let frameTimeMs = 0;
 
-      if (recentPresentMs.length >= 4) {
-        const sample = recentPresentMs.slice(-30);
-        const avgMs = sample.reduce((a, b) => a + b, 0) / sample.length;
-        baseFps = Math.max(1, Math.round(1000 / avgMs));
-        frameTimeMs = Math.round(avgMs * 10) / 10;
+      if (pmData) {
+        baseFps = pmData.fps;
+        frameTimeMs = pmData.frameTimeMs;
       } else {
-        const dwmFps = await hudWindow.webContents
-          .executeJavaScript('window.__dwmFps || 60')
-          .catch(() => monitorHz);
-        const mult = currentOptions.fgType === 'off' ? 1 : currentOptions.multiplier;
-        const capBase = Math.max(30, Math.round(Number(dwmFps || monitorHz) / mult));
-        baseFps = capBase;
-        frameTimeMs = Math.round((1000 / Math.max(1, baseFps)) * 10) / 10;
+        const raf = (await hudWindow.webContents
+          .executeJavaScript('({ fps: window.__rafFps || 0, ms: window.__rafMs || 0 })')
+          .catch(() => ({ fps: 0, ms: 0 }))) as { fps: number; ms: number };
+        baseFps = raf.fps > 0 ? raf.fps : monitorHz;
+        frameTimeMs = raf.ms > 0 ? raf.ms : Math.round((1000 / Math.max(1, baseFps)) * 10) / 10;
       }
 
       const mult = currentOptions.fgType === 'off' ? 1 : currentOptions.multiplier;
-      const outputFps =
-        currentOptions.fgType === 'off'
-          ? baseFps
-          : Math.min(monitorHz * 2, baseFps * mult);
+      const outputFps = activeScaledWindow && currentOptions.fgType !== 'off'
+        ? Math.round(baseFps * mult)
+        : baseFps;
 
       const badges = formatModeBadges(currentOptions);
       const metrics: FrameGenHudMetrics = {
@@ -334,7 +441,7 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
         cpuLoad: live.cpuLoad,
         modeLabel: badges.modeLabel,
         scaleLabel: badges.scaleLabel,
-        windowTitle: activeScaledWindow?.title || 'Masaüstü Önizleme',
+        windowTitle: activeScaledWindow?.title || (pmData ? 'Canlı PresentMon' : 'Masaüstü'),
       };
       latestMetrics = metrics;
       mainNotifyCb?.(metrics);
@@ -348,7 +455,7 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
   };
 
   updateTick();
-  hudInterval = setInterval(updateTick, 1200);
+  hudInterval = setInterval(updateTick, 700);
 }
 
 export function stopHudOverlay() {
@@ -356,7 +463,7 @@ export function stopHudOverlay() {
     clearInterval(hudInterval);
     hudInterval = null;
   }
-  stopPresentMon();
+  stopElevatedPresentMon();
   latestMetrics = null;
   mainNotifyCb?.(null);
   if (hudWindow && !hudWindow.isDestroyed()) {
@@ -494,14 +601,14 @@ export async function scaleForegroundWindow(
     };
 
     if (currentOptions.showFps) {
-      startPresentMonForPid(activeScaledWindow.pid);
+      await startElevatedPresentMon(activeScaledWindow.pid);
       await startHudOverlay(currentOptions);
     }
 
     return {
       ok: true,
       title: activeScaledWindow.title,
-      message: `${activeScaledWindow.title} ölçeklendi (${parsed.screen})${currentOptions.showFps ? ' • Canlı FPS Göstergesi Açık' : ''}.`,
+      message: `${activeScaledWindow.title} ölçeklendi (${parsed.screen})${currentOptions.showFps ? ' • Canlı FPS HUD Aktif' : ''}.`,
     };
   } catch {
     return {

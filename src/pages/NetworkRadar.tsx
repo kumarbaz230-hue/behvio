@@ -140,6 +140,50 @@ const COUNTRY_OPTIONS: Array<{
       ru: 'США — Восток (Вирджиния / NY)',
     },
   },
+  {
+    id: 'sa-ruh',
+    flag: '🇸🇦',
+    label: {
+      tr: 'Suudi Arabistan — Riyad',
+      en: 'Saudi Arabia — Riyadh',
+      de: 'Saudi-Arabien — Riad',
+      es: 'Arabia Saudita — Riad',
+      ru: 'Саудовская Аравия — Эр-Рияд',
+    },
+  },
+  {
+    id: 'in-bom',
+    flag: '🇮🇳',
+    label: {
+      tr: 'Hindistan — Mumbai',
+      en: 'India — Mumbai',
+      de: 'Indien — Mumbai',
+      es: 'India — Bombay',
+      ru: 'Индия — Мумбаи',
+    },
+  },
+  {
+    id: 'za-cpt',
+    flag: '🇿🇦',
+    label: {
+      tr: 'Güney Afrika — Cape Town',
+      en: 'South Africa — Cape Town',
+      de: 'Südafrika — Kapstadt',
+      es: 'Sudáfrica — Ciudad del Cabo',
+      ru: 'ЮАР — Кейптаун',
+    },
+  },
+  {
+    id: 'jp-tyo',
+    flag: '🇯🇵',
+    label: {
+      tr: 'Japonya — Tokyo',
+      en: 'Japan — Tokyo',
+      de: 'Japan — Tokio',
+      es: 'Japón — Tokio',
+      ru: 'Япония — Токио',
+    },
+  },
 ];
 
 export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify }) => {
