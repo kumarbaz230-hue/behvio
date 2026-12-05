@@ -69,8 +69,14 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
   const [syncMode, setSyncMode] = useState<'off' | 'default' | 'vsync'>('default');
   const [lowLatency, setLowLatency] = useState(true);
   const [showFps, setShowFps] = useState(true);
-  const [hudCorner, setHudCorner] = useState<'top-right' | 'top-left'>('top-right');
-  const [hudStyle, setHudStyle] = useState<'glass' | 'transparent'>('glass');
+  const [hudCorner, setHudCorner] = useState<'top-right' | 'top-left' | 'bottom-right' | 'bottom-left'>('top-right');
+  const [hudStyle, setHudStyle] = useState<'glass' | 'transparent'>('transparent');
+  const [hudClickThrough, setHudClickThrough] = useState(true);
+  const [hudShowFps, setHudShowFps] = useState(true);
+  const [hudShowGpu, setHudShowGpu] = useState(true);
+  const [hudShowCpu, setHudShowCpu] = useState(true);
+  const [hudShowRam, setHudShowRam] = useState(true);
+  const [hudShowDisk, setHudShowDisk] = useState(true);
   const [delaySec, setDelaySec] = useState<3 | 5>(5);
 
   const currentOptions = useCallback(
@@ -87,8 +93,33 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
       showFps,
       hudCorner,
       hudStyle,
+      hudClickThrough,
+      hudShowFps,
+      hudShowGpu,
+      hudShowCpu,
+      hudShowRam,
+      hudShowDisk,
     }),
-    [fgType, multiplier, scaleType, sharpness, captureMethod, delaySec, windowedScale, gameMode3d, borderless, showFps, hudCorner, hudStyle]
+    [
+      fgType,
+      multiplier,
+      scaleType,
+      sharpness,
+      captureMethod,
+      delaySec,
+      windowedScale,
+      gameMode3d,
+      borderless,
+      showFps,
+      hudCorner,
+      hudStyle,
+      hudClickThrough,
+      hudShowFps,
+      hudShowGpu,
+      hudShowCpu,
+      hudShowRam,
+      hudShowDisk,
+    ]
   );
 
   const loadEnv = useCallback(async () => {
@@ -655,39 +686,70 @@ export const FrameGenStudio: React.FC<FrameGenStudioProps> = ({ lang, onNotify }
                 })}
               </label>
               <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => setHudCorner('top-right')}
-                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                    hudCorner === 'top-right'
-                      ? 'bg-emerald-500/25 border-emerald-400/50 text-white'
-                      : 'bg-white/[0.03] border-white/[0.08] text-slate-400'
-                  }`}
-                >
-                  {tx(lang, {
-                    tr: 'Sağ Üst Köşe',
-                    en: 'Top Right',
-                    de: 'Oben Rechts',
-                    es: 'Arriba Derecha',
-                    ru: 'Сверху справа',
-                  })}
-                </button>
-                <button
-                  onClick={() => setHudCorner('top-left')}
-                  className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                    hudCorner === 'top-left'
-                      ? 'bg-emerald-500/25 border-emerald-400/50 text-white'
-                      : 'bg-white/[0.03] border-white/[0.08] text-slate-400'
-                  }`}
-                >
-                  {tx(lang, {
-                    tr: 'Sol Üst Köşe',
-                    en: 'Top Left',
-                    de: 'Oben Links',
-                    es: 'Arriba Izquierda',
-                    ru: 'Сверху слева',
-                  })}
-                </button>
+                {(
+                  [
+                    ['top-left', 'Sol Üst'],
+                    ['top-right', 'Sağ Üst'],
+                    ['bottom-left', 'Sol Alt'],
+                    ['bottom-right', 'Sağ Alt'],
+                  ] as const
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    onClick={() => setHudCorner(val)}
+                    className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      hudCorner === val
+                        ? 'bg-emerald-500/25 border-emerald-400/50 text-white'
+                        : 'bg-white/[0.03] border-white/[0.08] text-slate-400'
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
               </div>
+
+              <div className="pt-2 space-y-1">
+                <div className="text-[11px] font-semibold text-slate-400">
+                  MSI Afterburner Tarzı OSD Öğeleri
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    ['FPS / ms', hudShowFps, setHudShowFps],
+                    ['GPU % / °C', hudShowGpu, setHudShowGpu],
+                    ['CPU % / °C', hudShowCpu, setHudShowCpu],
+                    ['RAM % / GB', hudShowRam, setHudShowRam],
+                    ['SSD %', hudShowDisk, setHudShowDisk],
+                  ].map(([lbl, active, setter]) => (
+                    <button
+                      key={lbl as string}
+                      onClick={() => (setter as React.Dispatch<React.SetStateAction<boolean>>)(!(active as boolean))}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                        active
+                          ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                          : 'bg-white/[0.03] border-white/[0.08] text-slate-500'
+                      }`}
+                    >
+                      {lbl as string}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <ToggleRow
+                label="Oyun İçi Tıklama Kilidi (Dokunulmaz OSD)"
+                checked={hudClickThrough}
+                onChange={setHudClickThrough}
+              />
+
+              <button
+                onClick={async () => {
+                  await window.behvio.framegen.toggleHud(true, currentOptions());
+                  await window.behvio.window.minimizeToTray?.();
+                }}
+                className="w-full py-2 rounded-xl text-xs font-black bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/40 text-emerald-200 transition cursor-pointer"
+              >
+                Tepsiye Küçült & OSD'yi Ekrana Sabitle
+              </button>
             </div>
 
             <div>

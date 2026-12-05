@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 const behvioApi = {
   window: {
     minimize: () => ipcRenderer.invoke('window:minimize'),
+    minimizeToTray: () => ipcRenderer.invoke('window:minimizeToTray'),
     maximize: () => ipcRenderer.invoke('window:maximize'),
     close: () => ipcRenderer.invoke('window:close'),
     onIdleChange: (cb: (idle: boolean) => void) => {
@@ -173,6 +174,21 @@ const behvioApi = {
     setSettings: (opts: { muted?: boolean; autoPauseOnGame?: boolean }) =>
       ipcRenderer.invoke('wallpaper:setSettings', opts),
     stop: () => ipcRenderer.invoke('wallpaper:stop'),
+    searchWallhaven: (query: string) => ipcRenderer.invoke('wallpaper:searchWallhaven', query),
+    applyStatic: (imageUrl: string, title: string) =>
+      ipcRenderer.invoke('wallpaper:applyStatic', imageUrl, title),
+  },
+  toolbox: {
+    getAdBlockStatus: () => ipcRenderer.invoke('toolbox:getAdBlockStatus'),
+    toggleAdBlock: (enable: boolean) => ipcRenderer.invoke('toolbox:toggleAdBlock', enable),
+    getMacroStatus: () => ipcRenderer.invoke('toolbox:getMacroStatus'),
+    startMacro: (opts: unknown) => ipcRenderer.invoke('toolbox:startMacro', opts),
+    stopMacro: () => ipcRenderer.invoke('toolbox:stopMacro'),
+    scanDeletedMedia: () => ipcRenderer.invoke('toolbox:scanDeletedMedia'),
+    recoverMedia: (filePaths: string[]) => ipcRenderer.invoke('toolbox:recoverMedia', filePaths),
+    scanErrors: () => ipcRenderer.invoke('toolbox:scanErrors'),
+    runRepair: (repairId: string) => ipcRenderer.invoke('toolbox:runRepair', repairId),
+    launchRemote: (connectId?: string) => ipcRenderer.invoke('toolbox:launchRemote', connectId),
   },
 };
 

@@ -664,6 +664,61 @@ export const UpscalerHub: React.FC<UpscalerHubProps> = ({ onNotify, lang, t }) =
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Global DLSS / FSR / XeSS Supported Games Catalog */}
+      <div className="glass-card rounded-2xl p-5 space-y-3 border border-white/[0.08]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-black text-white">
+              Global DLSS / FSR / XeSS Destekli Oyunlar Kataloğu
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              PC&apos;de otomatik taranmasa bile hangi oyunda hangi upscaler olduğunu gör; oyunun klasörünü ekleyip tek tıkla DLL güncelle.
+            </p>
+          </div>
+          <button
+            onClick={async () => {
+              const res = await window.behvio.games.addCustomFolder();
+              if (res?.ok) {
+                onNotify('Oyun klasörü eklendi, upscalerlar taranıyor...', 'info');
+                await loadAll(false);
+              }
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-violet-600/25 hover:bg-violet-600/40 border border-violet-400/40 text-violet-200 cursor-pointer"
+          >
+            <FolderPlus className="w-3.5 h-3.5" />
+            Oyun Klasörü Seç & Tara
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {[
+            { name: 'Cyberpunk 2077', tech: 'DLSS 3.7 + FG + RR • FSR 3 • XeSS' },
+            { name: 'Red Dead Redemption 2', tech: 'DLSS 2/3 • FSR 2.2' },
+            { name: 'Alan Wake 2', tech: 'DLSS 3.7 + FG + RR • FSR 2' },
+            { name: 'The Witcher 3 Next-Gen', tech: 'DLSS 3 + FG • FSR 2 • XeSS' },
+            { name: 'Hogwarts Legacy', tech: 'DLSS 3 + FG • FSR 2 • XeSS' },
+            { name: 'Black Myth: Wukong', tech: 'DLSS 3.7 + FG • FSR 3 • XeSS' },
+            { name: 'S.T.A.L.K.E.R. 2', tech: 'DLSS 3 + FG • FSR 3.1 • XeSS' },
+            { name: 'God of War Ragnarök', tech: 'DLSS 3.7 + FG • FSR 3.1 • XeSS' },
+            { name: 'Marvel’s Spider-Man Remastered', tech: 'DLSS 3 + FG • FSR 2 • XeSS' },
+            { name: 'Forza Horizon 5', tech: 'DLSS 3 + FG • FSR 2.2 • XeSS' },
+            { name: 'Starfield', tech: 'DLSS 3 + FG • FSR 3 • XeSS' },
+            { name: 'Baldur’s Gate 3', tech: 'DLSS 2/3 • FSR 2.2' },
+            { name: 'Ghost of Tsushima', tech: 'DLSS 3 + FG • FSR 3 • XeSS' },
+            { name: 'Horizon Forbidden West', tech: 'DLSS 3 + FG • FSR 2.2 • XeSS' },
+            { name: 'Indiana Jones & the Great Circle', tech: 'DLSS 3.7 + FG + RR' },
+          ].map((g) => (
+            <div
+              key={g.name}
+              className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] flex flex-col justify-between gap-1"
+            >
+              <div className="text-xs font-bold text-white">{g.name}</div>
+              <div className="text-[10px] font-semibold text-cyan-300">{g.tech}</div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 };

@@ -228,8 +228,14 @@ export interface FrameGenOptions {
   frameRateLimit?: number;
   borderless: boolean;
   showFps: boolean;
-  hudCorner: 'top-right' | 'top-left';
+  hudCorner: 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
   hudStyle?: 'glass' | 'transparent';
+  hudClickThrough?: boolean;
+  hudShowFps?: boolean;
+  hudShowGpu?: boolean;
+  hudShowCpu?: boolean;
+  hudShowRam?: boolean;
+  hudShowDisk?: boolean;
 }
 
 export interface FrameGenHudMetrics {
@@ -241,7 +247,11 @@ export interface FrameGenHudMetrics {
   gpuLoad: number;
   gpuTemp: number | null;
   cpuLoad: number;
+  cpuTemp: number | null;
   ramPercent: number;
+  ramUsedGB: number;
+  ramTotalGB: number;
+  diskPercent: number;
   modeLabel: string;
   scaleLabel: string;
   windowTitle: string;
@@ -364,6 +374,7 @@ export type NavTab =
   | 'upscaler'
   | 'framegen'
   | 'wallpaper'
+  | 'toolbox'
   | 'patchhub'
   | 'optimizer'
   | 'uninstaller'
@@ -373,6 +384,7 @@ export type NavTab =
 export interface BehvioBridge {
   window: {
     minimize: () => Promise<void>;
+    minimizeToTray?: () => Promise<void>;
     maximize: () => Promise<void>;
     close: () => Promise<void>;
     onIdleChange: (cb: (idle: boolean) => void) => () => void;
@@ -549,6 +561,37 @@ export interface BehvioBridge {
     pickLocal: () => Promise<{ ok: boolean; message: string; state: WallpaperState }>;
     setSettings: (opts: { muted?: boolean; autoPauseOnGame?: boolean }) => Promise<WallpaperState>;
     stop: () => Promise<WallpaperState>;
+    searchWallhaven: (query: string) => Promise<{
+      ok: boolean;
+      items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
+    }>;
+    applyStatic: (imageUrl: string, title: string) => Promise<{ ok: boolean; message: string }>;
+  };
+  toolbox: {
+    getAdBlockStatus: () => Promise<{ active: boolean; blockedDomains: number }>;
+    toggleAdBlock: (enable: boolean) => Promise<{
+      ok: boolean;
+      message: string;
+      active: boolean;
+      blockedDomains: number;
+    }>;
+    getMacroStatus: () => Promise<{ running: boolean }>;
+    startMacro: (opts: {
+      mode: 'mouse-left' | 'mouse-right' | 'keyboard';
+      cps: number;
+      keys: string;
+      hotkeyVk: number;
+    }) => Promise<{ ok: boolean; message: string; running: boolean }>;
+    stopMacro: () => Promise<{ ok: boolean; running: boolean; message: string }>;
+    scanDeletedMedia: () => Promise<
+      Array<{ id: string; name: string; path: string; sizeMB: number; ext: string; modifiedAt: string }>
+    >;
+    recoverMedia: (filePaths: string[]) => Promise<{ ok: boolean; message: string; restored: number }>;
+    scanErrors: () => Promise<Array<{ time: string; app: string; code: string; summary: string }>>;
+    runRepair: (
+      repairId: 'vcredist' | 'sfc' | 'network-winsock' | 'shader-temp'
+    ) => Promise<{ ok: boolean; message: string }>;
+    launchRemote: (connectId?: string) => Promise<{ ok: boolean; message: string }>;
   };
 }
 

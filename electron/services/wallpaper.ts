@@ -234,10 +234,13 @@ async function attachWindowToDesktop(win: BrowserWindow): Promise<void> {
     }
 
     $wp = [IntPtr]::new([int64]${hwndVal})
+    $style = [BehvioDesktopWp]::GetWindowLong($wp, -16)
+    $style = ($style -band (-bnot 0x80000000)) -bor 0x40000000
+    [BehvioDesktopWp]::SetWindowLong($wp, -16, $style) | Out-Null
     $exStyle = [BehvioDesktopWp]::GetWindowLong($wp, -20)
     [BehvioDesktopWp]::SetWindowLong($wp, -20, ($exStyle -bor 0x00000080 -bor 0x00000020)) | Out-Null
     [BehvioDesktopWp]::SetParent($wp, $script:workerw) | Out-Null
-    [BehvioDesktopWp]::SetWindowPos($wp, [IntPtr]::new(1), 0, 0, ${w}, ${h}, 0x0010 -bor 0x0040) | Out-Null
+    [BehvioDesktopWp]::SetWindowPos($wp, [IntPtr]::Zero, 0, 0, ${w}, ${h}, 0x0010 -bor 0x0040) | Out-Null
   `;
   await runPowerShellUtf8(script, 6000).catch(() => {});
 }
@@ -456,6 +459,73 @@ export async function setWallpaperSettings(opts: {
   }
   saveState(currentState);
   return getWallpaperState();
+}
+
+export async function searchWallhaven(
+  query: string
+): Promise<{
+  ok: boolean;
+  items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
+}> {
+  try {
+    const q = encodeURIComponent(query.trim() || 'Ataturk');
+    const res = await net.fetch(
+      `https://wallhaven.cc/api/v1/search?q=${q}&purity=100&sorting=relevance`,
+      { headers: { 'User-Agent': 'BehvioStudio/1.3' } }
+    );
+    if (!res.ok) return { ok: false, items: [] };
+    const json = (await res.json()) as {
+      data?: Array<{
+        id: string;
+        resolution?: string;
+        path: string;
+        thumbs?: { large?: string; original?: string };
+      }>;
+    };
+    const items = (json.data || []).map((d) => ({
+      id: d.id,
+      title: `${query.trim() || 'Wallhaven'} #${d.id}`,
+      thumbUrl: d.thumbs?.large || d.thumbs?.original || d.path,
+      fullUrl: d.path,
+      resolution: d.resolution || 'HD',
+    }));
+    return { ok: true, items };
+  } catch {
+    return { ok: false, items: [] };
+  }
+}
+
+export async function applyStaticWallpaper(
+  imageUrl: string,
+  title: string
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    stopWallpaper();
+    const res = await net.fetch(imageUrl, { headers: { 'User-Agent': 'BehvioStudio/1.3' } });
+    if (!res.ok) return { ok: false, message: `Görsel indirilemedi (${res.status})` };
+    const ext = imageUrl.toLowerCase().includes('.png') ? 'png' : 'jpg';
+    const dest = getCacheDir('wallpapers', `static_${Date.now()}.${ext}`);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+
+    const ps = `
+      Add-Type @"
+        using System.Runtime.InteropServices;
+        public class BehvioStaticWp {
+          [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+          public static extern bool SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+        }
+"@
+      [BehvioStaticWp]::SystemParametersInfo(20, 0, '${dest.replace(/'/g, "''")}', 3) | Out-Null
+    `;
+    await runPowerShellUtf8(ps, 6000);
+    return { ok: true, message: `${title} masaüstü duvar kağıdı olarak ayarlandı!` };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `Duvar kağıdı ayarlanamadı: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 }
 
 export function stopWallpaper(): WallpaperState {

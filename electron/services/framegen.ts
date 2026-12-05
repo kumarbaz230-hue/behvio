@@ -507,9 +507,10 @@ function buildHudHtml(): string {
       </svg>
     </div>
     <div class="bot">
-      <span>GPU <strong class="hi" id="gpu">--%</strong> <span id="temp"></span></span>
-      <span>CPU <strong class="hi" id="cpu">--%</strong></span>
-      <span>RAM <strong class="hi" id="ram">--%</strong></span>
+      <span id="gpuWrap">GPU <strong class="hi" id="gpu">--%</strong> <span id="temp"></span></span>
+      <span id="cpuWrap">CPU <strong class="hi" id="cpu">--%</strong> <span id="cputemp"></span></span>
+      <span id="ramWrap">RAM <strong class="hi" id="ram">--%</strong></span>
+      <span id="diskWrap">SSD <strong class="hi" id="disk">--%</strong></span>
     </div>
   </div>
   <script>
@@ -535,7 +536,7 @@ function buildHudHtml(): string {
     }
     requestAnimationFrame(tick);
 
-    window.__updateHud = function(m, style) {
+    window.__updateHud = function(m, style, vis) {
       var box = document.getElementById('hudBox');
       box.className = 'hud ' + (style === 'transparent' ? 'transparent' : 'glass');
       document.getElementById('mode').textContent = '⚡ ' + m.modeLabel;
@@ -546,7 +547,17 @@ function buildHudHtml(): string {
       document.getElementById('gpu').textContent = m.gpuLoad + '%';
       document.getElementById('temp').textContent = m.gpuTemp ? ('• ' + m.gpuTemp + '°C') : '';
       document.getElementById('cpu').textContent = m.cpuLoad + '%';
-      document.getElementById('ram').textContent = m.ramPercent + '%';
+      document.getElementById('cputemp').textContent = m.cpuTemp ? ('• ' + m.cpuTemp + '°C') : '';
+      document.getElementById('ram').textContent = m.ramPercent + '% (' + m.ramUsedGB + 'G)';
+      document.getElementById('disk').textContent = (m.diskPercent || 0) + '%';
+
+      if (vis) {
+        document.getElementById('gpuWrap').style.display = vis.gpu === false ? 'none' : '';
+        document.getElementById('cpuWrap').style.display = vis.cpu === false ? 'none' : '';
+        document.getElementById('ramWrap').style.display = vis.ram === false ? 'none' : '';
+        document.getElementById('diskWrap').style.display = vis.disk === false ? 'none' : '';
+        document.querySelector('.mid').style.display = vis.fps === false ? 'none' : '';
+      }
 
       if (m.frameTimeHistory && m.frameTimeHistory.length >= 2) {
         var arr = m.frameTimeHistory;
@@ -565,12 +576,13 @@ function buildHudHtml(): string {
 </html>`;
 }
 
-function positionHudWindow(corner: 'top-right' | 'top-left') {
+function positionHudWindow(corner: FrameGenOptions['hudCorner']) {
   if (!hudWindow || hudWindow.isDestroyed()) return;
   const primary = screen.getPrimaryDisplay();
-  const { width } = primary.workAreaSize;
-  const x = corner === 'top-left' ? 14 : Math.max(14, width - 322);
-  hudWindow.setPosition(x, 14);
+  const { width, height } = primary.workAreaSize;
+  const x = corner === 'top-left' || corner === 'bottom-left' ? 14 : Math.max(14, width - 332);
+  const y = corner === 'bottom-left' || corner === 'bottom-right' ? Math.max(14, height - 160) : 14;
+  hudWindow.setPosition(x, y);
 }
 
 export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<void> {
@@ -662,7 +674,13 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
         gpuLoad: live.gpuLoad ?? 0,
         gpuTemp: live.gpuTemp,
         cpuLoad: live.cpuLoad,
+        cpuTemp: live.cpuTemp,
         ramPercent: live.ramPercent,
+        ramUsedGB: live.ramUsedGB,
+        ramTotalGB: live.ramTotalGB,
+        diskPercent: Math.round(
+          ((live as unknown as { diskPercent?: number }).diskPercent ?? 0)
+        ),
         modeLabel: badges.modeLabel,
         scaleLabel: badges.scaleLabel,
         windowTitle: activeScaledWindow?.title || (pmData ? 'Canlı PresentMon' : 'Masaüstü'),
@@ -671,9 +689,16 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
       mainNotifyCb?.(metrics);
 
       const styleArg = JSON.stringify(currentOptions.hudStyle || 'glass');
+      const visArg = JSON.stringify({
+        fps: currentOptions.hudShowFps !== false,
+        gpu: currentOptions.hudShowGpu !== false,
+        cpu: currentOptions.hudShowCpu !== false,
+        ram: currentOptions.hudShowRam !== false,
+        disk: currentOptions.hudShowDisk !== false,
+      });
       await hudWindow.webContents
         .executeJavaScript(
-          `window.__updateHud && window.__updateHud(${JSON.stringify(metrics)}, ${styleArg})`
+          `window.__updateHud && window.__updateHud(${JSON.stringify(metrics)}, ${styleArg}, ${visArg})`
         )
         .catch(() => {});
     } catch {

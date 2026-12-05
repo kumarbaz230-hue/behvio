@@ -1,4 +1,4 @@
-﻿import { app, BrowserWindow, dialog, globalShortcut, ipcMain, net, shell } from 'electron';
+﻿import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, shell, Tray } from 'electron';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -52,10 +52,24 @@ import {
   stopHudOverlay,
 } from './services/framegen';
 import {
+  getAdBlockStatus,
+  getMacroStatus,
+  launchRemoteDesktop,
+  recoverMediaFiles,
+  runErrorRepair,
+  scanDeletedMedia,
+  scanSystemErrors,
+  startMacroEngine,
+  stopMacroEngine,
+  toggleAdBlock,
+} from './services/toolbox';
+import {
   applyCommunityWallpaper,
+  applyStaticWallpaper,
   fetchCommunityWallpapers,
   getWallpaperState,
   pickAndApplyLocalWallpaper,
+  searchWallhaven,
   setWallpaperSettings,
   stopWallpaper,
 } from './services/wallpaper';
@@ -100,6 +114,7 @@ if (!app.isPackaged) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let appTray: Tray | null = null;
 let cachedGames: InstalledGame[] = [];
 
 function createWindow() {
@@ -160,6 +175,54 @@ function safeSendToMain(channel: string, ...args: unknown[]) {
     stopWallpaper();
     shutdownOptimizer();
   });
+
+  if (!appTray) {
+    try {
+      const iconPath = app.isPackaged
+        ? path.join(process.resourcesPath, 'app.asar', 'build', 'icon.ico')
+        : path.join(app.getAppPath(), 'build', 'icon.ico');
+      const icon = nativeImage.createFromPath(iconPath);
+      appTray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
+      appTray.setToolTip('Behvio — Oyun Performans Stüdyosu');
+      const trayMenu = Menu.buildFromTemplate([
+        {
+          label: 'Behvio Penceresini Göster',
+          click: () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.show();
+              mainWindow.focus();
+            }
+          },
+        },
+        {
+          label: 'OSD Göstergesini Aç (Şeffaf)',
+          click: () => startHudOverlay({ showFps: true, hudStyle: 'transparent', hudClickThrough: true }),
+        },
+        {
+          label: 'OSD Göstergesini Kapat',
+          click: () => stopHudOverlay(),
+        },
+        { type: 'separator' },
+        {
+          label: 'Çıkış',
+          click: () => {
+            stopHudOverlay();
+            stopWallpaper();
+            app.quit();
+          },
+        },
+      ]);
+      appTray.setContextMenu(trayMenu);
+      appTray.on('double-click', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      });
+    } catch {
+      // ignore tray init errors
+    }
+  }
 }
 
 function isNewerVersion(remoteTag: string, currentVer: string): boolean {
@@ -343,10 +406,13 @@ async function downloadAndLaunchUpdate(
       ws.end();
     });
 
-    // Exit Behvio cleanly BEFORE launching the installer so NSIS never hits a locked Behvio.exe
+    // Stop helper binaries & exit Behvio cleanly BEFORE launching the installer so NSIS never hits locked files
     spawn(
       'cmd.exe',
-      ['/c', `timeout /t 2 /nobreak >nul & start "" "${outPath}"`],
+      [
+        '/c',
+        `taskkill /F /IM Magpie.exe /T >nul 2>&1 & taskkill /F /IM PresentMon.exe /T >nul 2>&1 & taskkill /F /IM behvio-netshield.exe /T >nul 2>&1 & taskkill /F /IM tun2socks.exe /T >nul 2>&1 & taskkill /F /IM warp-plus.exe /T >nul 2>&1 & timeout /t 2 /nobreak >nul & start "" "${outPath}"`,
+      ],
       { detached: true, stdio: 'ignore', windowsHide: true }
     ).unref();
     setTimeout(() => {
@@ -396,6 +462,11 @@ app.on('window-all-closed', () => {
 
 // Window Controls
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());
+ipcMain.handle('window:minimizeToTray', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+  }
+});
 ipcMain.handle('window:maximize', () => {
   if (!mainWindow) return;
   if (mainWindow.isMaximized()) mainWindow.unmaximize();
@@ -598,6 +669,26 @@ ipcMain.handle('wallpaper:applyCommunity', async (_e, item) => applyCommunityWal
 ipcMain.handle('wallpaper:pickLocal', async () => pickAndApplyLocalWallpaper(mainWindow));
 ipcMain.handle('wallpaper:setSettings', async (_e, opts) => setWallpaperSettings(opts));
 ipcMain.handle('wallpaper:stop', async () => stopWallpaper());
+ipcMain.handle('wallpaper:searchWallhaven', async (_e, query: string) => searchWallhaven(query));
+ipcMain.handle('wallpaper:applyStatic', async (_e, imageUrl: string, title: string) =>
+  applyStaticWallpaper(imageUrl, title)
+);
+
+// Toolbox (AdBlock, Macro, Media Recovery, Error Fixer, Remote Desktop)
+ipcMain.handle('toolbox:getAdBlockStatus', async () => getAdBlockStatus());
+ipcMain.handle('toolbox:toggleAdBlock', async (_e, enable: boolean) => toggleAdBlock(enable));
+ipcMain.handle('toolbox:getMacroStatus', async () => getMacroStatus());
+ipcMain.handle('toolbox:startMacro', async (_e, opts) => startMacroEngine(opts));
+ipcMain.handle('toolbox:stopMacro', async () => stopMacroEngine());
+ipcMain.handle('toolbox:scanDeletedMedia', async () => scanDeletedMedia());
+ipcMain.handle('toolbox:recoverMedia', async (_e, filePaths: string[]) =>
+  recoverMediaFiles(filePaths, mainWindow)
+);
+ipcMain.handle('toolbox:scanErrors', async () => scanSystemErrors());
+ipcMain.handle('toolbox:runRepair', async (_e, repairId) => runErrorRepair(repairId));
+ipcMain.handle('toolbox:launchRemote', async (_e, connectId?: string) =>
+  launchRemoteDesktop(connectId)
+);
 
 // Auto-Patch Engine & Community Turkish Patch Catalog
 ipcMain.handle('autopatch:scan', async () => {

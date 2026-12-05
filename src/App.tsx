@@ -9,6 +9,7 @@ import { GamesLibrary } from './pages/GamesLibrary';
 import { UpscalerHub } from './pages/UpscalerHub';
 import { FrameGenStudio } from './pages/FrameGenStudio';
 import { WallpaperStudio } from './pages/WallpaperStudio';
+import { ToolboxHub } from './pages/ToolboxHub';
 import { PatchHub } from './pages/PatchHub';
 import { OptimizerHub } from './pages/OptimizerHub';
 import { AppUninstaller } from './pages/AppUninstaller';
@@ -455,6 +456,8 @@ export default function App() {
               {activeTab === 'framegen' && <FrameGenStudio lang={lang} onNotify={notify} />}
 
               {activeTab === 'wallpaper' && <WallpaperStudio lang={lang} onNotify={notify} />}
+
+              {activeTab === 'toolbox' && <ToolboxHub lang={lang} onNotify={notify} />}
 
               {activeTab === 'patchhub' && <PatchHub lang={lang} onNotify={notify} />}
 

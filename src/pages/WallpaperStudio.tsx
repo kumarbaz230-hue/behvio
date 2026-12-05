@@ -31,6 +31,12 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [sourceTab, setSourceTab] = useState<'live' | 'wallhaven'>('live');
+  const [whQuery, setWhQuery] = useState('Ataturk');
+  const [whItems, setWhItems] = useState<
+    Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>
+  >([]);
+  const [whLoading, setWhLoading] = useState(false);
   const [state, setState] = useState<WallpaperState>({
     active: false,
     title: null,
@@ -117,6 +123,29 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
   const handleToggleAutoPause = async () => {
     const st = await window.behvio.wallpaper.setSettings({ autoPauseOnGame: !state.autoPauseOnGame });
     setState(st);
+  };
+
+  const runWallhavenSearch = async (qStr?: string) => {
+    const q = (qStr ?? whQuery).trim() || 'Ataturk';
+    setWhQuery(q);
+    setWhLoading(true);
+    try {
+      const res = await window.behvio.wallpaper.searchWallhaven(q);
+      if (res.ok) setWhItems(res.items);
+      else onNotify('Wallhaven araması başarısız oldu.', 'error');
+    } finally {
+      setWhLoading(false);
+    }
+  };
+
+  const handleApplyStatic = async (url: string, title: string) => {
+    setApplyingId(url);
+    try {
+      const res = await window.behvio.wallpaper.applyStatic(url, title);
+      onNotify(res.message, res.ok ? 'success' : 'error');
+    } finally {
+      setApplyingId(null);
+    }
   };
 
   return (
@@ -237,6 +266,95 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
         </div>
       </div>
 
+      {/* Source Switcher: Live Animated vs Wallhaven 4K (Atatürk / Türkiye / Gaming) */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => setSourceTab('live')}
+          className={`px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+            sourceTab === 'live'
+              ? 'bg-fuchsia-600/30 border-fuchsia-400/60 text-white'
+              : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-white'
+          }`}
+        >
+          Hareketli Topluluk (Taiizor/Store)
+        </button>
+        <button
+          onClick={() => {
+            setSourceTab('wallhaven');
+            if (whItems.length === 0) runWallhavenSearch('Ataturk');
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+            sourceTab === 'wallhaven'
+              ? 'bg-cyan-600/30 border-cyan-400/60 text-white'
+              : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-white'
+          }`}
+        >
+          4K HD Galeri (Atatürk / Türkiye / Oyun)
+        </button>
+      </div>
+
+      {sourceTab === 'wallhaven' ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {['Ataturk', 'Turkey', 'Istanbul', 'Cyberpunk', '4K Gaming', 'Anime'].map((preset) => (
+              <button
+                key={preset}
+                onClick={() => runWallhavenSearch(preset)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  whQuery.toLowerCase() === preset.toLowerCase()
+                    ? 'bg-cyan-500/25 border-cyan-400/60 text-white'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-300 hover:text-white'
+                }`}
+              >
+                {preset === 'Ataturk' ? '🇹🇷 Atatürk' : preset === 'Turkey' ? '🇹🇷 Türkiye' : preset}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={whQuery}
+              onChange={(e) => setWhQuery(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && runWallhavenSearch()}
+              placeholder="Wallhaven'da ara (Ataturk, Istanbul, Valorant, Space...)"
+              className="flex-1 px-4 py-2.5 rounded-xl text-xs bg-[#0a0e18] border border-white/10 text-white focus:outline-none focus:border-cyan-500/60"
+            />
+            <button
+              onClick={() => runWallhavenSearch()}
+              disabled={whLoading}
+              className="px-5 py-2.5 rounded-xl text-xs font-black bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer disabled:opacity-50"
+            >
+              {whLoading ? 'Aranıyor...' : 'Ara'}
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+            {whItems.map((wh) => (
+              <div
+                key={wh.id}
+                className="glass-card rounded-2xl overflow-hidden border border-white/[0.08] hover:border-cyan-400/45 transition flex flex-col"
+              >
+                <div className="relative aspect-video bg-[#070a12]">
+                  <img src={wh.thumbUrl} alt={wh.title} loading="lazy" className="w-full h-full object-cover" />
+                  <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded bg-black/70 text-cyan-200 border border-white/10">
+                    {wh.resolution}
+                  </span>
+                </div>
+                <div className="p-3 flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-white truncate">{wh.title}</div>
+                  <button
+                    onClick={() => handleApplyStatic(wh.fullUrl, wh.title)}
+                    disabled={applyingId === wh.fullUrl}
+                    className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-black bg-cyan-600 hover:bg-cyan-500 text-white cursor-pointer disabled:opacity-50"
+                  >
+                    {applyingId === wh.fullUrl ? 'İniyor' : 'Duvar Kağıdı Yap'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <>
       {/* Search + Category Filters */}
       <div className="space-y-3">
         <div className="relative">
@@ -356,6 +474,8 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
               </button>
             </div>
           )}
+        </>
+      )}
         </>
       )}
     </div>

@@ -228,8 +228,14 @@ export interface FrameGenOptions {
   frameRateLimit?: number;
   borderless: boolean;
   showFps: boolean;
-  hudCorner: 'top-right' | 'top-left';
+  hudCorner: 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
   hudStyle?: 'glass' | 'transparent';
+  hudClickThrough?: boolean;
+  hudShowFps?: boolean;
+  hudShowGpu?: boolean;
+  hudShowCpu?: boolean;
+  hudShowRam?: boolean;
+  hudShowDisk?: boolean;
 }
 
 export interface FrameGenHudMetrics {
@@ -241,7 +247,11 @@ export interface FrameGenHudMetrics {
   gpuLoad: number;
   gpuTemp: number | null;
   cpuLoad: number;
+  cpuTemp: number | null;
   ramPercent: number;
+  ramUsedGB: number;
+  ramTotalGB: number;
+  diskPercent: number;
   modeLabel: string;
   scaleLabel: string;
   windowTitle: string;
