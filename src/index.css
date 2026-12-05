@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    font-family: 'Inter', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background-color: #06080f;
+    color: #f1f5f9;
+    user-select: none;
+    overflow: hidden;
+  }
+}
+
+.titlebar-drag {
+  -webkit-app-region: drag;
+}
+
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Lightweight static ambient canvas — zero heavy GPU blur repaints */
+.behvio-bg {
+  background-color: #06080f;
+  background-image:
+    radial-gradient(ellipse 70% 50% at 15% -10%, rgba(124, 58, 237, 0.16), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 88% 108%, rgba(6, 182, 212, 0.13), transparent 65%),
+    radial-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 24px 24px;
+}
+
+/* Luxury carved-glass card with top specular highlight */
+.glass-card {
+  background: linear-gradient(165deg, rgba(22, 27, 42, 0.86) 0%, rgba(12, 15, 25, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 14px 36px -14px rgba(0, 0, 0, 0.72);
+  transition: border-color 220ms ease, transform 220ms ease, box-shadow 220ms ease;
+}
+
+.glass-card:hover {
+  border-color: rgba(167, 139, 250, 0.22);
+}
+
+.glass-card-glow {
+  background: linear-gradient(155deg, rgba(34, 24, 68, 0.82) 0%, rgba(13, 17, 30, 0.96) 55%, rgba(10, 24, 38, 0.92) 100%);
+  border: 1px solid rgba(139, 92, 246, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 18px 46px -18px rgba(124, 58, 237, 0.45);
+}
+
+/* Sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(139, 92, 246, 0.55);
+}

@@ -1,0 +1,536 @@
+﻿import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell } from 'electron';
+import { spawn } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import { getAppDataRoot, getCacheDir } from './paths';
+import {
+  cleanShaderCache,
+  getLiveTelemetry,
+  getStaticHardwareInfo,
+  runHardwareAudit,
+} from './services/hardware';
+import {
+  addCustomGamePath,
+  boostAndLaunchGame,
+  cancelActiveCompression,
+  compressGameFolderLive,
+  scanInstalledGames,
+} from './services/games';
+import {
+  backupUpscalerDll,
+  downloadAndApplyManifestDll,
+  fetchUpscalerManifest,
+  restoreUpscalerDll,
+  scanUpscalers,
+  swapUpscalerDll,
+} from './services/upscaler';
+import {
+  getBoosterState,
+  lowerBackgroundPriority,
+  scanCrashDetective,
+  toggleGameMode,
+  toggleLaptopCoolMode,
+} from './services/booster';
+import {
+  disableDpiBypass,
+  enableDpiBypass,
+  flushDnsCache,
+  getNetworkStatus,
+  pingGameServers,
+} from './services/network';
+import {
+  getFrameGenEnvironment,
+  restoreScaledWindow,
+  scaleForegroundWindow,
+} from './services/framegen';
+import {
+  applyProGamingBundle,
+  cleanJunkCategories,
+  getGamingTweaks,
+  listStartupApps,
+  purgeStandbyRam,
+  scanJunkCategories,
+  setGamingTweak,
+  shutdownOptimizer,
+  toggleStartupApp,
+} from './services/optimizer';
+import {
+  executeForceRemove,
+  listInstalledPrograms,
+  previewForceRemove,
+  runStandardUninstall,
+} from './services/uninstaller';
+import {
+  installAutoPatch,
+  installCommunityPatch,
+  installLocalArchivePatch,
+  scanAutoPatchGames,
+  searchCommunityPatches,
+  uninstallAutoPatch,
+  uninstallCommunityPatch,
+} from './services/autopatch';
+import {
+  ForceRemovePreview,
+  InstalledGame,
+  InstalledProgramItem,
+  StartupAppItem,
+} from './types';
+
+// In local dev on this machine, keep userData on D:\Behvio so C:\ stays untouched;
+// in packaged builds on any user's PC, use OS-standard %APPDATA%\Behvio.
+if (!app.isPackaged) {
+  app.setPath('userData', 'D:\\Behvio\\.cache\\userData');
+}
+
+let mainWindow: BrowserWindow | null = null;
+let cachedGames: InstalledGame[] = [];
+
+function createWindow() {
+  const iconCandidate = path.join(__dirname, '..', 'build', 'icon.ico');
+  const icon = fs.existsSync(iconCandidate) ? iconCandidate : undefined;
+
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 1080,
+    minHeight: 700,
+    frame: false,
+    backgroundColor: '#06080f',
+    title: 'Behvio — PC Gaming Performance Studio',
+    icon,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    mainWindow.loadURL(devUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  }
+
+  mainWindow.on('minimize', () => mainWindow?.webContents.send('window:idle', true));
+  mainWindow.on('restore', () => mainWindow?.webContents.send('window:idle', false));
+  mainWindow.on('blur', () => mainWindow?.webContents.send('window:idle', true));
+  mainWindow.on('focus', () => mainWindow?.webContents.send('window:idle', false));
+
+  mainWindow.on('closed', () => {
+    shutdownOptimizer();
+    mainWindow = null;
+  });
+}
+
+function isNewerVersion(remoteTag: string, currentVer: string): boolean {
+  const parse = (v: string) =>
+    v
+      .replace(/^v/i, '')
+      .split('.')
+      .map((n) => parseInt(n.replace(/\D.*$/, ''), 10) || 0);
+  const r = parse(remoteTag);
+  const c = parse(currentVer);
+  const len = Math.max(r.length, c.length);
+  for (let i = 0; i < len; i++) {
+    const rv = r[i] ?? 0;
+    const cv = c[i] ?? 0;
+    if (rv > cv) return true;
+    if (rv < cv) return false;
+  }
+  return false;
+}
+
+function sendUpdaterStatus(payload: {
+  state: 'checking' | 'available' | 'latest' | 'downloading' | 'error';
+  message: string;
+  version?: string;
+  downloadUrl?: string;
+  percent?: number;
+}) {
+  mainWindow?.webContents.send('updater:status', payload);
+}
+
+async function checkGithubReleaseUpdate(): Promise<{
+  ok: boolean;
+  state: 'available' | 'latest' | 'error';
+  message: string;
+  version?: string;
+  downloadUrl?: string;
+}> {
+  sendUpdaterStatus({ state: 'checking', message: 'Güncellemeler kontrol ediliyor...' });
+  try {
+    const res = await fetch('https://api.github.com/repos/kumarbaz230-hue/behvio/releases/latest', {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Behvio-Updater',
+      },
+    });
+    if (!res.ok) {
+      const msg = 'Güncelleme sunucusuna şu an ulaşılamadı.';
+      sendUpdaterStatus({ state: 'error', message: msg });
+      return { ok: false, state: 'error', message: msg };
+    }
+    const release = (await res.json()) as {
+      tag_name?: string;
+      assets?: Array<{ name?: string; browser_download_url?: string }>;
+    };
+    const remoteTag = String(release.tag_name || '').trim();
+    const remoteVer = remoteTag.replace(/^v/i, '');
+    const currentVer = app.getVersion();
+
+    const setupAsset = (release.assets || []).find(
+      (a) => typeof a.name === 'string' && /\.exe$/i.test(a.name) && a.browser_download_url
+    );
+
+    if (remoteVer && isNewerVersion(remoteVer, currentVer) && setupAsset?.browser_download_url) {
+      const msg = `Yeni güncelleme mevcut: v${remoteVer} (Mevcut: v${currentVer})`;
+      sendUpdaterStatus({
+        state: 'available',
+        message: msg,
+        version: remoteVer,
+        downloadUrl: setupAsset.browser_download_url,
+      });
+      return {
+        ok: true,
+        state: 'available',
+        message: msg,
+        version: remoteVer,
+        downloadUrl: setupAsset.browser_download_url,
+      };
+    }
+
+    const msg = `En güncel sürümü kullanıyorsun (v${currentVer}).`;
+    sendUpdaterStatus({ state: 'latest', message: msg, version: currentVer });
+    return { ok: true, state: 'latest', message: msg, version: currentVer };
+  } catch {
+    const msg = 'Güncelleme kontrolü yapılamadı (internet bağlantını kontrol et).';
+    sendUpdaterStatus({ state: 'error', message: msg });
+    return { ok: false, state: 'error', message: msg };
+  }
+}
+
+async function downloadAndLaunchUpdate(
+  downloadUrl: string,
+  version: string
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    if (!/^https:\/\/(github\.com|objects\.githubusercontent\.com)\//i.test(downloadUrl)) {
+      return { ok: false, message: 'Geçersiz güncelleme bağlantısı.' };
+    }
+    const updatesDir = getCacheDir('updates');
+    fs.mkdirSync(updatesDir, { recursive: true });
+    const safeVer = version.replace(/[^0-9A-Za-z._-]/g, '');
+    const outPath = path.join(updatesDir, `Behvio-Setup-${safeVer || 'latest'}.exe`);
+
+    sendUpdaterStatus({
+      state: 'downloading',
+      message: `Behvio v${version} indiriliyor... %0`,
+      version,
+      percent: 0,
+    });
+
+    const res = await fetch(downloadUrl, {
+      headers: { 'User-Agent': 'Behvio-Updater' },
+    });
+    if (!res.ok || !res.body) {
+      const msg = `Güncelleme indirilemedi (HTTP ${res.status}).`;
+      sendUpdaterStatus({ state: 'error', message: msg });
+      return { ok: false, message: msg };
+    }
+
+    const total = Number(res.headers.get('content-length') || 0);
+    const reader = res.body.getReader();
+    const ws = fs.createWriteStream(outPath);
+    let received = 0;
+    let lastPct = -1;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        ws.write(Buffer.from(value));
+        received += value.byteLength;
+        if (total > 0) {
+          const pct = Math.min(100, Math.round((received / total) * 100));
+          if (pct !== lastPct && (pct % 5 === 0 || pct === 100)) {
+            lastPct = pct;
+            sendUpdaterStatus({
+              state: 'downloading',
+              message: `Behvio v${version} indiriliyor... %${pct}`,
+              version,
+              percent: pct,
+            });
+          }
+        }
+      }
+    }
+    await new Promise<void>((resolve, reject) => {
+      ws.on('finish', () => resolve());
+      ws.on('error', reject);
+      ws.end();
+    });
+
+    spawn(outPath, [], { detached: true, stdio: 'ignore' }).unref();
+    setTimeout(() => app.quit(), 400);
+    return { ok: true, message: 'Kurulum başlatılıyor...' };
+  } catch (err) {
+    const msg = `Güncelleme hatası: ${err instanceof Error ? err.message : String(err)}`;
+    sendUpdaterStatus({ state: 'error', message: msg });
+    return { ok: false, message: msg };
+  }
+}
+
+function setupAutoUpdater() {
+  setTimeout(() => {
+    checkGithubReleaseUpdate().catch(() => {});
+  }, 3000);
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  setupAutoUpdater();
+  globalShortcut.register('CommandOrControl+Alt+S', () => {
+    mainWindow?.webContents.send('framegen:hotkey');
+  });
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  shutdownOptimizer();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+// Window Controls
+ipcMain.handle('window:minimize', () => mainWindow?.minimize());
+ipcMain.handle('window:maximize', () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  else mainWindow.maximize();
+});
+ipcMain.handle('window:close', () => mainWindow?.close());
+ipcMain.handle('shell:openPath', async (_e, targetPath: string) => {
+  await shell.openPath(targetPath);
+});
+ipcMain.handle('shell:getDataDir', async () => {
+  const root = getAppDataRoot();
+  fs.mkdirSync(root, { recursive: true });
+  return root;
+});
+ipcMain.handle('shell:openExternal', async (_e, url: string) => {
+  await shell.openExternal(url);
+});
+ipcMain.handle('updater:check', async () => checkGithubReleaseUpdate());
+ipcMain.handle(
+  'updater:downloadAndInstall',
+  async (_e, downloadUrl: string, version: string) => downloadAndLaunchUpdate(downloadUrl, version)
+);
+
+// Hardware & Audit
+ipcMain.handle('hardware:getStatic', async (_e, force = false) => getStaticHardwareInfo(force));
+ipcMain.handle('hardware:getLive', async () => getLiveTelemetry());
+ipcMain.handle('hardware:runAudit', async () => runHardwareAudit());
+ipcMain.handle('hardware:cleanShaderCache', async () => cleanShaderCache());
+
+// Games & Live Compression
+ipcMain.handle('games:scan', async () => {
+  cachedGames = await scanInstalledGames();
+  return cachedGames;
+});
+ipcMain.handle('games:addCustomFolder', async () => {
+  if (!mainWindow) return { ok: false, message: 'Pencere bulunamadı.' };
+  const picked = await dialog.showOpenDialog(mainWindow, {
+    title: 'Oyun Klasörü Seç',
+    properties: ['openDirectory'],
+  });
+  if (picked.canceled || picked.filePaths.length === 0) {
+    return { ok: false, message: 'İptal edildi.' };
+  }
+  const addRes = addCustomGamePath(picked.filePaths[0]);
+  if (addRes.ok) {
+    cachedGames = await scanInstalledGames();
+    return { ...addRes, games: cachedGames };
+  }
+  return addRes;
+});
+ipcMain.handle(
+  'games:compress',
+  async (_e, gameId: string, installPath: string, mode: 'LZX' | 'XPRESS8K' | 'UNCOMPRESS') =>
+    compressGameFolderLive(gameId, installPath, mode, (ev) => {
+      mainWindow?.webContents.send('games:compressProgress', ev);
+    })
+);
+ipcMain.handle('games:cancelCompress', async () => cancelActiveCompression());
+ipcMain.handle('games:boostAndLaunch', async (_e, game: InstalledGame) =>
+  boostAndLaunchGame(game)
+);
+
+// Upscalers (DLSS Swapper live manifest + scan + download & swap)
+ipcMain.handle('upscaler:scan', async () => {
+  cachedGames = await scanInstalledGames();
+  return scanUpscalers(cachedGames);
+});
+ipcMain.handle('upscaler:fetchManifest', async (_e, force = false) => fetchUpscalerManifest(force));
+ipcMain.handle(
+  'upscaler:downloadAndSwap',
+  async (_e, targetPath: string, downloadUrl: string, version: string, hasAntiCheat: boolean) =>
+    downloadAndApplyManifestDll(targetPath, downloadUrl, version, hasAntiCheat)
+);
+ipcMain.handle('upscaler:backup', async (_e, filePath: string) => backupUpscalerDll(filePath));
+ipcMain.handle('upscaler:restore', async (_e, filePath: string) => restoreUpscalerDll(filePath));
+ipcMain.handle('upscaler:pickAndSwap', async (_e, targetPath: string, hasAntiCheat: boolean) => {
+  if (hasAntiCheat) {
+    return {
+      ok: false,
+      message: 'Anti-Cheat Shield active. Multiplayer game DLLs are locked.',
+    };
+  }
+  if (!mainWindow) return { ok: false, message: 'Window unavailable.' };
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select DLSS / FSR / XeSS DLL',
+    filters: [{ name: 'DLL Files', extensions: ['dll'] }],
+    properties: ['openFile'],
+  });
+  if (result.canceled || result.filePaths.length === 0) {
+    return { ok: false, message: 'Cancelled.' };
+  }
+  return swapUpscalerDll(targetPath, result.filePaths[0], hasAntiCheat);
+});
+
+// Frame Gen & Scaling Studio
+ipcMain.handle('framegen:getEnv', async () => getFrameGenEnvironment());
+ipcMain.handle('framegen:scaleForeground', async () => scaleForegroundWindow());
+ipcMain.handle('framegen:restoreScaled', async () => restoreScaledWindow());
+
+// PC Optimizer (Junk cleaner, Startup manager, Gaming tweaks)
+ipcMain.handle('optimizer:scanJunk', async () => scanJunkCategories());
+ipcMain.handle('optimizer:cleanJunk', async (_e, ids: string[]) => cleanJunkCategories(ids));
+ipcMain.handle('optimizer:listStartup', async () => listStartupApps());
+ipcMain.handle('optimizer:toggleStartup', async (_e, item: StartupAppItem, enable: boolean) =>
+  toggleStartupApp(item, enable)
+);
+ipcMain.handle('optimizer:getTweaks', async () => getGamingTweaks());
+ipcMain.handle(
+  'optimizer:setTweak',
+  async (
+    _e,
+    key:
+      | 'mouseAccel'
+      | 'gameDvr'
+      | 'gameMode'
+      | 'timerRes'
+      | 'mmcss'
+      | 'networkThrottle'
+      | 'powerThrottling'
+      | 'hags'
+      | 'tcpNoDelay',
+    enableOpt: boolean
+  ) => setGamingTweak(key, enableOpt)
+);
+ipcMain.handle('optimizer:purgeStandbyRam', async () => purgeStandbyRam());
+ipcMain.handle('optimizer:applyProBundle', async () => applyProGamingBundle());
+
+// Geek-style Uninstaller & Force Remover
+ipcMain.handle('uninstaller:list', async () => listInstalledPrograms());
+ipcMain.handle('uninstaller:standard', async (_e, prog: InstalledProgramItem) =>
+  runStandardUninstall(prog)
+);
+ipcMain.handle('uninstaller:previewForce', async (_e, prog: InstalledProgramItem) =>
+  previewForceRemove(prog)
+);
+ipcMain.handle('uninstaller:executeForce', async (_e, preview: ForceRemovePreview) =>
+  executeForceRemove(preview)
+);
+
+// Booster & Crash Detective
+ipcMain.handle('booster:getState', async () => getBoosterState());
+ipcMain.handle('booster:toggleGameMode', async (_e, enable: boolean) => toggleGameMode(enable));
+ipcMain.handle('booster:toggleLaptopCool', async (_e, enable: boolean) => toggleLaptopCoolMode(enable));
+ipcMain.handle('booster:lowerPriority', async (_e, processName: string) =>
+  lowerBackgroundPriority(processName)
+);
+ipcMain.handle('booster:scanCrashes', async () => scanCrashDetective());
+
+// Network & Ping + 1-Click Unfiltered Mode (DPI Bypass + DoH)
+ipcMain.handle('network:pingServers', async () => pingGameServers());
+ipcMain.handle('network:getStatus', async () => getNetworkStatus());
+ipcMain.handle('network:enableDpiBypass', async (_e, interfaceAlias: string) =>
+  enableDpiBypass(interfaceAlias)
+);
+ipcMain.handle('network:disableDpiBypass', async (_e, interfaceAlias: string) =>
+  disableDpiBypass(interfaceAlias)
+);
+ipcMain.handle('network:flushDns', async () => flushDnsCache());
+
+// Auto-Patch Engine & Community Turkish Patch Catalog
+ipcMain.handle('autopatch:scan', async () => {
+  if (cachedGames.length === 0) {
+    cachedGames = await scanInstalledGames();
+  }
+  return scanAutoPatchGames(cachedGames);
+});
+ipcMain.handle(
+  'autopatch:install',
+  async (
+    _e,
+    installPath: string,
+    engineType: 'Unity-Mono' | 'Unity-IL2CPP',
+    targetLang: string,
+    hasAntiCheat: boolean
+  ) => installAutoPatch(installPath, engineType, targetLang, hasAntiCheat)
+);
+ipcMain.handle('autopatch:uninstall', async (_e, installPath: string) =>
+  uninstallAutoPatch(installPath)
+);
+ipcMain.handle('autopatch:searchCommunity', async (_e, gameQuery: string) => {
+  if (cachedGames.length === 0) {
+    cachedGames = await scanInstalledGames();
+  }
+  return searchCommunityPatches(gameQuery, cachedGames);
+});
+ipcMain.handle(
+  'autopatch:installCommunityPatch',
+  async (
+    _e,
+    patchId: number,
+    patchName: string,
+    downloadUrl: string,
+    assetName: string,
+    targetDir?: string
+  ) => {
+    let dest = targetDir;
+    if (!dest) {
+      if (!mainWindow) return { ok: false, message: 'Pencere bulunamadı.' };
+      const picked = await dialog.showOpenDialog(mainWindow, {
+        title: `${patchName} — Kurulacak Oyun Klasörünü Seç`,
+        properties: ['openDirectory'],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { ok: false, message: 'Kurulum iptal edildi.' };
+      }
+      dest = picked.filePaths[0];
+    }
+    return installCommunityPatch(patchId, patchName, downloadUrl, assetName, dest);
+  }
+);
+ipcMain.handle('autopatch:uninstallCommunityPatch', async (_e, patchId: number) =>
+  uninstallCommunityPatch(patchId)
+);
+ipcMain.handle('autopatch:installLocalPatch', async (_e, targetDir: string, gameName: string) => {
+  if (!mainWindow) return { ok: false, message: 'Pencere bulunamadı.' };
+  const picked = await dialog.showOpenDialog(mainWindow, {
+    title: `${gameName} — Yama Arşivi Seç (.zip, .rar, .7z)`,
+    filters: [{ name: 'Yama Arşivleri', extensions: ['zip', 'rar', '7z'] }],
+    properties: ['openFile'],
+  });
+  if (picked.canceled || picked.filePaths.length === 0) {
+    return { ok: false, message: 'İptal edildi.' };
+  }
+  return installLocalArchivePatch(picked.filePaths[0], targetDir, gameName);
+});

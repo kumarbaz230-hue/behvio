@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-electron/
+release/
+.cache/
+state/
+backups/
+*.log
+.env*
+.npmrc
+start-behvio.bat
