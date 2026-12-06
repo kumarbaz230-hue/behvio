@@ -1,6 +1,6 @@
 ﻿import fs from 'fs';
 import path from 'path';
-import { execFile, spawn } from 'child_process';
+import { execFile, spawn, ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import { app, BrowserWindow, screen } from 'electron';
 import { FrameGenEnvironment, FrameGenHudMetrics, FrameGenOptions } from '../types';
@@ -214,146 +214,142 @@ async function isPresentMonRunning(): Promise<boolean> {
   }
 }
 
+let pmChild: ChildProcess | null = null;
+let pmHeaders: { msIdx: number; appIdx: number; pidIdx: number } | null = null;
+let pmLineBuf = '';
+let livePmFrames: Array<{ ts: number; ms: number; app: string; pid: number }> = [];
+
 async function startElevatedPresentMon(pid: number | null) {
   const exe = getPresentMonPath();
   if (!fs.existsSync(exe)) return;
 
+  stopElevatedPresentMon();
   trackedPid = pid;
-  fs.mkdirSync(path.dirname(PRESENTMON_CSV), { recursive: true });
-  try {
-    if (fs.existsSync(PRESENTMON_CSV)) fs.unlinkSync(PRESENTMON_CSV);
-  } catch {
-    // ignore
+  pmHeaders = null;
+  pmLineBuf = '';
+  livePmFrames = [];
+
+  const args = [
+    '--output_stdout',
+    '--no_csv',
+    '--no_console_stats',
+    '--v1_metrics',
+    '--exclude',
+    'dwm.exe',
+    '--exclude',
+    'Behvio.exe',
+    '--exclude',
+    'explorer.exe',
+  ];
+  if (pid && pid > 0) {
+    args.unshift('--process_id', String(pid));
   }
 
-  const exeEsc = exe.replace(/'/g, "''");
-  const csvEsc = PRESENTMON_CSV.replace(/'/g, "''");
-  const pidArgs =
-    pid && pid > 0
-      ? `'--process_id','${pid}','--output_file','${csvEsc}','--no_console_stats','--v1_metrics'`
-      : `'--output_file','${csvEsc}','--no_console_stats','--v1_metrics'`;
+  try {
+    pmChild = spawn(exe, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    presentMonStarted = true;
 
-  const psScript = `
-$ErrorActionPreference = 'SilentlyContinue'
-Get-Process -Name 'PresentMon' | Stop-Process -Force
-Start-Sleep -Milliseconds 100
-Start-Process -FilePath '${exeEsc}' -ArgumentList @(${pidArgs}) -WindowStyle Hidden
-exit 0
-`;
-  const tmpPs = getCacheDir('tmp', 'behvio_pm_start.ps1');
-  fs.writeFileSync(tmpPs, psScript, 'utf8');
+    pmChild.stdout?.on('data', (chunk: Buffer) => {
+      pmLineBuf += chunk.toString('utf8');
+      const lines = pmLineBuf.split(/\r?\n/);
+      pmLineBuf = lines.pop() || '';
+      const now = Date.now();
 
-  const launcher = `
-    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    try {
-      if ($isAdmin) {
-        & '${tmpPs.replace(/'/g, "''")}'
-      } else {
-        Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${tmpPs.replace(/'/g, "''")}')
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || !line.includes(',')) continue;
+        if (!pmHeaders) {
+          const cols = line.split(',').map((c) => c.trim().toLowerCase());
+          const msIdx = cols.findIndex((c) => c === 'msbetweenpresents' || c === 'frametime');
+          const appIdx = cols.findIndex((c) => c === 'application');
+          const pidIdx = cols.findIndex((c) => c === 'processid');
+          if (msIdx >= 0) {
+            pmHeaders = { msIdx, appIdx, pidIdx };
+          }
+          continue;
+        }
+        const cols = line.split(',');
+        if (cols.length <= pmHeaders.msIdx) continue;
+        const ms = parseFloat(cols[pmHeaders.msIdx]);
+        if (Number.isNaN(ms) || ms < 0.4 || ms > 500) continue;
+        const appName = pmHeaders.appIdx >= 0 ? (cols[pmHeaders.appIdx] || '').trim() : '';
+        const rowPid = pmHeaders.pidIdx >= 0 ? parseInt(cols[pmHeaders.pidIdx] || '0', 10) : 0;
+        livePmFrames.push({ ts: now, ms, app: appName, pid: rowPid });
       }
-      Write-Output 'OK'
-    } catch {
-      Write-Output 'CANCELLED'
-    }
-  `;
-  const out = await runPowerShellUtf8(launcher, 15000);
-  presentMonStarted = out.includes('OK') || (await isPresentMonRunning());
+      if (livePmFrames.length > 600) {
+        livePmFrames = livePmFrames.slice(-300);
+      }
+    });
+
+    pmChild.on('exit', () => {
+      pmChild = null;
+      presentMonStarted = false;
+    });
+  } catch {
+    presentMonStarted = false;
+  }
 }
 
 function stopElevatedPresentMon() {
   presentMonStarted = false;
   trackedPid = null;
   frameTimeHistory = [];
-  isPresentMonRunning().then((alive) => {
-    if (!alive) return;
-    const cmd = `Get-Process -Name 'PresentMon' -ErrorAction SilentlyContinue | Stop-Process -Force`;
-    runPowerShellUtf8(
-      `
-      $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-      if ($isAdmin) { ${cmd} }
-      else { try { Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList @('-NoProfile','-Command','${cmd}') } catch {} }
-      `,
-      5000
-    ).catch(() => {});
-  });
+  livePmFrames = [];
+  pmHeaders = null;
+  if (pmChild) {
+    try {
+      pmChild.kill();
+    } catch {
+      // ignore
+    }
+    pmChild = null;
+  }
 }
 
 function readLiveFrameTimesFromCsv(): {
   fps: number;
   onePercentLowFps: number;
   frameTimeMs: number;
+  appName?: string;
 } | null {
-  try {
-    if (!fs.existsSync(PRESENTMON_CSV)) return null;
-    const stat = fs.statSync(PRESENTMON_CSV);
-    if (stat.size < 80) return null;
+  const cutoff = Date.now() - 1600;
+  const recentAll = livePmFrames.filter((f) => f.ts >= cutoff);
+  if (recentAll.length < 2) return null;
 
-    const fd = fs.openSync(PRESENTMON_CSV, 'r');
-    try {
-      const headBuf = Buffer.alloc(Math.min(512, stat.size));
-      fs.readSync(fd, headBuf, 0, headBuf.length, 0);
-      const firstLine = headBuf.toString('utf8').split(/\r?\n/)[0] || '';
-      const headers = firstLine.split(',').map((h) => h.trim().toLowerCase());
-      const msIdx = headers.findIndex((h) => h === 'msbetweenpresents');
-      const pidIdx = headers.findIndex((h) => h === 'processid');
-      const appIdx = headers.findIndex((h) => h === 'application');
-      if (msIdx < 0) return null;
-
-      const tailSize = Math.min(20480, stat.size);
-      const tailBuf = Buffer.alloc(tailSize);
-      fs.readSync(fd, tailBuf, 0, tailSize, Math.max(0, stat.size - tailSize));
-      const lines = tailBuf.toString('utf8').split(/\r?\n/).filter((l) => l.includes(','));
-
-      const slice = lines.slice(-90);
-      let autoPid: number | null = trackedPid;
-      if (!autoPid && pidIdx >= 0) {
-        const counts = new Map<number, number>();
-        for (const row of slice) {
-          const cols = row.split(',');
-          const appName = (appIdx >= 0 ? cols[appIdx] || '' : '').toLowerCase();
-          if (appName.includes('dwm.exe')) continue;
-          const p = parseInt(cols[pidIdx] || '0', 10);
-          if (p > 0) counts.set(p, (counts.get(p) || 0) + 1);
-        }
-        let bestCount = 0;
-        for (const [p, cnt] of counts.entries()) {
-          if (cnt > bestCount) {
-            bestCount = cnt;
-            autoPid = p;
-          }
-        }
-      }
-
-      const samples: number[] = [];
-      for (const row of slice) {
-        const cols = row.split(',');
-        if (cols.length <= msIdx) continue;
-        if (autoPid && pidIdx >= 0) {
-          const rowPid = parseInt(cols[pidIdx] || '0', 10);
-          if (rowPid !== autoPid) continue;
-        }
-        const val = parseFloat(cols[msIdx] || '');
-        if (!Number.isNaN(val) && val >= 0.5 && val <= 500) {
-          samples.push(val);
-        }
-      }
-
-      if (samples.length < 2) return null;
-      const recent = samples.slice(-30);
-      const avgMs = recent.reduce((a, b) => a + b, 0) / recent.length;
-      const sortedSlowest = [...samples].sort((a, b) => b - a);
-      const p99Ms = sortedSlowest[Math.max(0, Math.floor(sortedSlowest.length * 0.02))] || avgMs;
-      return {
-        fps: Math.max(1, Math.round(1000 / avgMs)),
-        onePercentLowFps: Math.max(1, Math.round(1000 / p99Ms)),
-        frameTimeMs: Math.round(avgMs * 10) / 10,
-      };
-    } finally {
-      fs.closeSync(fd);
+  // Pick the most active non-system process presenting frames right now
+  let targetPid = trackedPid;
+  let targetApp = '';
+  if (!targetPid) {
+    const counts = new Map<number, { cnt: number; app: string }>();
+    for (const f of recentAll) {
+      const cur = counts.get(f.pid) || { cnt: 0, app: f.app };
+      cur.cnt++;
+      counts.set(f.pid, cur);
     }
-  } catch {
-    return null;
+    let bestCnt = 0;
+    for (const [p, info] of counts.entries()) {
+      if (info.cnt > bestCnt) {
+        bestCnt = info.cnt;
+        targetPid = p;
+        targetApp = info.app;
+      }
+    }
   }
+
+  const samples = recentAll
+    .filter((f) => !targetPid || f.pid === targetPid)
+    .map((f) => f.ms);
+  if (samples.length < 2) return null;
+
+  const avgMs = samples.reduce((a, b) => a + b, 0) / samples.length;
+  const sortedSlowest = [...samples].sort((a, b) => b - a);
+  const p99Ms = sortedSlowest[Math.max(0, Math.floor(sortedSlowest.length * 0.02))] || avgMs;
+  return {
+    fps: Math.max(1, Math.round(1000 / avgMs)),
+    onePercentLowFps: Math.max(1, Math.round(1000 / p99Ms)),
+    frameTimeMs: Math.round(avgMs * 10) / 10,
+    appName: targetApp || undefined,
+  };
 }
 
 function formatModeBadges(opts: FrameGenOptions): { modeLabel: string; scaleLabel: string } {
@@ -658,11 +654,7 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
 
       frameTimeHistory = [...frameTimeHistory.slice(-27), frameTimeMs];
 
-      const mult = currentOptions.fgType === 'off' ? 1 : currentOptions.multiplier;
-      const outputFps =
-        activeScaledWindow && currentOptions.fgType !== 'off'
-          ? Math.round(baseFps * mult)
-          : baseFps;
+      const outputFps = baseFps;
 
       const badges = formatModeBadges(currentOptions);
       const metrics: FrameGenHudMetrics = {
@@ -681,9 +673,9 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
         diskPercent: Math.round(
           ((live as unknown as { diskPercent?: number }).diskPercent ?? 0)
         ),
-        modeLabel: badges.modeLabel,
-        scaleLabel: badges.scaleLabel,
-        windowTitle: activeScaledWindow?.title || (pmData ? 'Canlı PresentMon' : 'Masaüstü'),
+        modeLabel: pmData?.appName ? `OSD • ${pmData.appName}` : badges.modeLabel,
+        scaleLabel: pmData ? 'PRESENTMON' : badges.scaleLabel,
+        windowTitle: activeScaledWindow?.title || pmData?.appName || 'Masaüstü',
       };
       latestMetrics = metrics;
       mainNotifyCb?.(metrics);

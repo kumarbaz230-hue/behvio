@@ -174,7 +174,11 @@ const behvioApi = {
     setSettings: (opts: { muted?: boolean; autoPauseOnGame?: boolean }) =>
       ipcRenderer.invoke('wallpaper:setSettings', opts),
     stop: () => ipcRenderer.invoke('wallpaper:stop'),
-    searchWallhaven: (query: string) => ipcRenderer.invoke('wallpaper:searchWallhaven', query),
+    listDisplays: () => ipcRenderer.invoke('wallpaper:listDisplays'),
+    searchWallhaven: (query: string, page = 1, sorting = 'relevance') =>
+      ipcRenderer.invoke('wallpaper:searchWallhaven', query, page, sorting),
+    searchReddit: (subreddit = 'wallpapers') =>
+      ipcRenderer.invoke('wallpaper:searchReddit', subreddit),
     applyStatic: (imageUrl: string, title: string) =>
       ipcRenderer.invoke('wallpaper:applyStatic', imageUrl, title),
   },

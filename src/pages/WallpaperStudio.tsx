@@ -31,12 +31,19 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-  const [sourceTab, setSourceTab] = useState<'live' | 'wallhaven'>('live');
+  const [sourceTab, setSourceTab] = useState<'live' | 'wallhaven' | 'reddit'>('live');
+  const [displaysCount, setDisplaysCount] = useState(1);
   const [whQuery, setWhQuery] = useState('Ataturk');
+  const [whPage, setWhPage] = useState(1);
   const [whItems, setWhItems] = useState<
     Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>
   >([]);
   const [whLoading, setWhLoading] = useState(false);
+  const [redditSub, setRedditSub] = useState('wallpapers');
+  const [redditItems, setRedditItems] = useState<
+    Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>
+  >([]);
+  const [redditLoading, setRedditLoading] = useState(false);
   const [state, setState] = useState<WallpaperState>({
     active: false,
     title: null,
@@ -68,6 +75,7 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
 
   useEffect(() => {
     loadAll(false);
+    window.behvio.wallpaper.listDisplays().then((d) => setDisplaysCount(Math.max(1, d.length))).catch(() => {});
   }, []);
 
   const filtered = useMemo(() => {
@@ -125,16 +133,31 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
     setState(st);
   };
 
-  const runWallhavenSearch = async (qStr?: string) => {
+  const runWallhavenSearch = async (qStr?: string, nextPage = 1, append = false) => {
     const q = (qStr ?? whQuery).trim() || 'Ataturk';
     setWhQuery(q);
+    setWhPage(nextPage);
     setWhLoading(true);
     try {
-      const res = await window.behvio.wallpaper.searchWallhaven(q);
-      if (res.ok) setWhItems(res.items);
-      else onNotify('Wallhaven araması başarısız oldu.', 'error');
+      const res = await window.behvio.wallpaper.searchWallhaven(q, nextPage, 'relevance');
+      if (res.ok) {
+        setWhItems((prev) => (append ? [...prev, ...res.items] : res.items));
+      } else onNotify('Wallhaven araması başarısız oldu.', 'error');
     } finally {
       setWhLoading(false);
+    }
+  };
+
+  const runRedditSearch = async (sub?: string) => {
+    const targetSub = sub || redditSub;
+    setRedditSub(targetSub);
+    setRedditLoading(true);
+    try {
+      const res = await window.behvio.wallpaper.searchReddit(targetSub);
+      if (res.ok) setRedditItems(res.items);
+      else onNotify('Reddit 4K galerisi alınamadı.', 'error');
+    } finally {
+      setRedditLoading(false);
     }
   };
 
@@ -223,7 +246,7 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
             </div>
             <div className="text-[11px] text-slate-400">
               {items.length > 0
-                ? `${items.length} topluluk duvar kağıdı • ${categories.length} kategori`
+                ? `${items.length} hareketli + Wallhaven 4K & Reddit • ${displaysCount} monitör algılandı (tüm ekranlara otomatik uygulanır)`
                 : 'Topluluk kataloğu yükleniyor...'}
             </div>
           </div>
@@ -281,7 +304,7 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
         <button
           onClick={() => {
             setSourceTab('wallhaven');
-            if (whItems.length === 0) runWallhavenSearch('Ataturk');
+            if (whItems.length === 0) runWallhavenSearch('Ataturk', 1, false);
           }}
           className={`px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
             sourceTab === 'wallhaven'
@@ -289,11 +312,76 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
               : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-white'
           }`}
         >
-          4K HD Galeri (Atatürk / Türkiye / Oyun)
+          Wallhaven 4K/8K (Atatürk / Türkiye / Oyun)
+        </button>
+        <button
+          onClick={() => {
+            setSourceTab('reddit');
+            if (redditItems.length === 0) runRedditSearch('wallpapers');
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+            sourceTab === 'reddit'
+              ? 'bg-amber-600/30 border-amber-400/60 text-white'
+              : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-white'
+          }`}
+        >
+          Reddit 4K / AMOLED / Ultrawide
         </button>
       </div>
 
-      {sourceTab === 'wallhaven' ? (
+      {sourceTab === 'reddit' ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {[
+              ['wallpapers', 'r/wallpapers'],
+              ['amoledbackgrounds', 'AMOLED Siyah'],
+              ['WidescreenWallpaper', 'Ultrawide 21:9'],
+              ['wallpaper', 'r/wallpaper'],
+            ].map(([sub, lbl]) => (
+              <button
+                key={sub}
+                onClick={() => runRedditSearch(sub)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                  redditSub === sub
+                    ? 'bg-amber-500/25 border-amber-400/60 text-white'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-300 hover:text-white'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+          {redditLoading ? (
+            <div className="glass-card rounded-2xl p-10 text-center text-xs text-slate-400">Yükleniyor...</div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+              {redditItems.map((rd) => (
+                <div
+                  key={rd.id}
+                  className="glass-card rounded-2xl overflow-hidden border border-white/[0.08] hover:border-amber-400/45 transition flex flex-col"
+                >
+                  <div className="relative aspect-video bg-[#070a12]">
+                    <img src={rd.thumbUrl} alt={rd.title} loading="lazy" className="w-full h-full object-cover" />
+                    <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded bg-black/70 text-amber-200 border border-white/10">
+                      {rd.resolution}
+                    </span>
+                  </div>
+                  <div className="p-3 flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-white truncate">{rd.title}</div>
+                    <button
+                      onClick={() => handleApplyStatic(rd.fullUrl, rd.title)}
+                      disabled={applyingId === rd.fullUrl}
+                      className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-black bg-amber-600 hover:bg-amber-500 text-white cursor-pointer disabled:opacity-50"
+                    >
+                      {applyingId === rd.fullUrl ? 'İniyor' : 'Uygula'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : sourceTab === 'wallhaven' ? (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
             {['Ataturk', 'Turkey', 'Istanbul', 'Cyberpunk', '4K Gaming', 'Anime'].map((preset) => (
@@ -351,6 +439,15 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
                 </div>
               </div>
             ))}
+          </div>
+          <div className="flex justify-center pt-2">
+            <button
+              onClick={() => runWallhavenSearch(whQuery, whPage + 1, true)}
+              disabled={whLoading}
+              className="px-6 py-2.5 rounded-xl text-xs font-black bg-cyan-600/25 hover:bg-cyan-600/40 border border-cyan-400/40 text-cyan-200 cursor-pointer disabled:opacity-50"
+            >
+              {whLoading ? 'Yükleniyor...' : `Daha Fazla 4K Yükle (Sayfa ${whPage + 1})`}
+            </button>
           </div>
         </div>
       ) : (

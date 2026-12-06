@@ -328,35 +328,70 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
           </div>
 
           {macroMode === 'sequence' ? (
-            <div className="space-y-2.5 bg-black/30 border border-white/[0.08] rounded-xl p-3.5">
+            <div className="space-y-3 bg-black/30 border border-white/[0.08] rounded-xl p-4">
+              {/* Visual Interactive Keyboard & Mouse Picker */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pb-2 border-b border-white/[0.07]">
+                <div className="lg:col-span-2 space-y-1.5">
+                  <div className="text-[11px] font-bold text-cyan-300">Görsel Klavye (Tıklayarak Makroya Ekle)</div>
+                  {[
+                    ['ESC', '1', '2', '3', '4', '5', '6', 'F1', 'F2', 'F3'],
+                    ['TAB', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O'],
+                    ['SHIFT', 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'ENTER'],
+                    ['CTRL', 'ALT', 'Z', 'X', 'C', 'V', 'B', 'N', 'SPACE'],
+                  ].map((row, rIdx) => (
+                    <div key={rIdx} className="flex flex-wrap gap-1">
+                      {row.map((k) => (
+                        <button
+                          key={k}
+                          onClick={() =>
+                            setMacroSteps((s) => [...s, { type: 'key', value: k }, { type: 'delay', value: 40 }])
+                          }
+                          className="px-2 py-1 rounded-md text-[10px] font-black bg-white/[0.06] hover:bg-cyan-500/30 border border-white/10 text-slate-200 cursor-pointer"
+                        >
+                          {k}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-[11px] font-bold text-violet-300">Görsel Fare (Tıklayarak Ekle)</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      onClick={() =>
+                        setMacroSteps((s) => [...s, { type: 'mouse-left', value: '' }, { type: 'delay', value: 35 }])
+                      }
+                      className="p-2.5 rounded-xl text-[11px] font-black bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/40 text-violet-100 cursor-pointer"
+                    >
+                      Sol Tık
+                    </button>
+                    <button
+                      onClick={() =>
+                        setMacroSteps((s) => [...s, { type: 'mouse-right', value: '' }, { type: 'delay', value: 35 }])
+                      }
+                      className="p-2.5 rounded-xl text-[11px] font-black bg-violet-500/20 hover:bg-violet-500/35 border border-violet-400/40 text-violet-100 cursor-pointer"
+                    >
+                      Sağ Tık
+                    </button>
+                    <button
+                      onClick={() => setMacroSteps((s) => [...s, { type: 'delay', value: 50 }])}
+                      className="col-span-2 p-2 rounded-xl text-[11px] font-bold bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 cursor-pointer"
+                    >
+                      + Bekleme Ekle (50 ms)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-amber-300">Makro Adımları ({macroSteps.length})</span>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    onClick={() => setMacroSteps((s) => [...s, { type: 'key', value: 'E' }])}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 cursor-pointer"
-                  >
-                    + Tuş
-                  </button>
-                  <button
-                    onClick={() => setMacroSteps((s) => [...s, { type: 'mouse-left', value: '' }])}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-500/20 border border-violet-400/40 text-violet-200 cursor-pointer"
-                  >
-                    + Sol Tık
-                  </button>
-                  <button
-                    onClick={() => setMacroSteps((s) => [...s, { type: 'mouse-right', value: '' }])}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-500/20 border border-violet-400/40 text-violet-200 cursor-pointer"
-                  >
-                    + Sağ Tık
-                  </button>
-                  <button
-                    onClick={() => setMacroSteps((s) => [...s, { type: 'delay', value: 50 }])}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 border border-amber-400/40 text-amber-200 cursor-pointer"
-                  >
-                    + Bekle (ms)
-                  </button>
-                </div>
+                <button
+                  onClick={() => setMacroSteps([])}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-500/15 border border-rose-400/30 text-rose-200 cursor-pointer"
+                >
+                  Listeyi Temizle
+                </button>
               </div>
 
               <div className="space-y-1.5 max-h-52 overflow-y-auto">

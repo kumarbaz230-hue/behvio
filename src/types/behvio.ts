@@ -562,7 +562,18 @@ export interface BehvioBridge {
     pickLocal: () => Promise<{ ok: boolean; message: string; state: WallpaperState }>;
     setSettings: (opts: { muted?: boolean; autoPauseOnGame?: boolean }) => Promise<WallpaperState>;
     stop: () => Promise<WallpaperState>;
-    searchWallhaven: (query: string) => Promise<{
+    listDisplays: () => Promise<
+      Array<{ id: number; label: string; width: number; height: number; isPrimary: boolean }>
+    >;
+    searchWallhaven: (
+      query: string,
+      page?: number,
+      sorting?: 'relevance' | 'toplist' | 'random'
+    ) => Promise<{
+      ok: boolean;
+      items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
+    }>;
+    searchReddit: (subreddit?: string) => Promise<{
       ok: boolean;
       items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
     }>;

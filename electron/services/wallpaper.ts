@@ -10,10 +10,27 @@ const RAW_BASE = 'https://raw.githubusercontent.com/Taiizor/Store/develop';
 const INDEX_CACHE_FILE = getCacheDir('wallpapers', 'store_index.json');
 const ACTIVE_STATE_FILE = getStateDir('active_wallpaper.json');
 
-let wpWindow: BrowserWindow | null = null;
+let wpWindows: BrowserWindow[] = [];
 let pauseTimer: ReturnType<typeof setInterval> | null = null;
 let isPausedByGame = false;
 let currentState: WallpaperState = loadSavedState();
+
+export function listWallpaperDisplays(): Array<{
+  id: number;
+  label: string;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+}> {
+  const primaryId = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((d, idx) => ({
+    id: d.id,
+    label: `Monitör ${idx + 1} (${d.size.width}x${d.size.height})${d.id === primaryId ? ' • Ana' : ''}`,
+    width: d.size.width,
+    height: d.size.height,
+    isPrimary: d.id === primaryId,
+  }));
+}
 
 function loadSavedState(): WallpaperState {
   try {
@@ -55,7 +72,7 @@ function saveState(st: WallpaperState) {
 export function getWallpaperState(): WallpaperState {
   return {
     ...currentState,
-    active: Boolean(wpWindow && !wpWindow.isDestroyed()),
+    active: wpWindows.some((w) => !w.isDestroyed()),
     pausedByGame: isPausedByGame,
   };
 }
@@ -149,7 +166,7 @@ function ensurePlayerHtml(): string {
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 100vw; height: 100vh; overflow: hidden; background: #050811; }
-  video, img { width: 100vw; height: 100vh; object-fit: cover; display: block; }
+  video, img { width: 100vw; height: 100vh; object-fit: cover; display: block; will-change: transform; transform: translateZ(0); }
 </style>
 </head>
 <body>
@@ -188,12 +205,19 @@ function ensurePlayerHtml(): string {
   return playerPath;
 }
 
-async function attachWindowToDesktop(win: BrowserWindow): Promise<void> {
+async function attachWindowToDesktop(
+  win: BrowserWindow,
+  disp: Electron.Display
+): Promise<void> {
   const hwndBuf = win.getNativeWindowHandle();
   const hwndVal = hwndBuf.length >= 8 ? hwndBuf.readBigUInt64LE(0).toString() : hwndBuf.readUInt32LE(0).toString();
-  const primary = screen.getPrimaryDisplay();
-  const w = Math.round(primary.size.width * primary.scaleFactor);
-  const h = Math.round(primary.size.height * primary.scaleFactor);
+  const allDisplays = screen.getAllDisplays();
+  const minX = Math.min(...allDisplays.map((d) => d.bounds.x));
+  const minY = Math.min(...allDisplays.map((d) => d.bounds.y));
+  const x = Math.round((disp.bounds.x - minX) * disp.scaleFactor);
+  const y = Math.round((disp.bounds.y - minY) * disp.scaleFactor);
+  const w = Math.round(disp.size.width * disp.scaleFactor);
+  const h = Math.round(disp.size.height * disp.scaleFactor);
 
   const script = `
     Add-Type -TypeDefinition @"
@@ -231,7 +255,7 @@ async function attachWindowToDesktop(win: BrowserWindow): Promise<void> {
       [BehvioDesktopWp]::SetLayeredWindowAttributes($wp, 0, 255, 2) | Out-Null
       [BehvioDesktopWp]::SetParent($wp, $progman) | Out-Null
       # Place directly BEHIND SHELLDLL_DefView (behind desktop icons, never blocking clicks!)
-      [BehvioDesktopWp]::SetWindowPos($wp, $shellInProgman, 0, 0, ${w}, ${h}, 0x0010 -bor 0x0040) | Out-Null
+      [BehvioDesktopWp]::SetWindowPos($wp, $shellInProgman, ${x}, ${y}, ${w}, ${h}, 0x0010 -bor 0x0040) | Out-Null
     } else {
       # Classic Windows 10 / Windows 11 23H2: top-level WorkerW sibling behind SHELLDLL_DefView
       $script:workerw = [IntPtr]::Zero
@@ -248,7 +272,7 @@ async function attachWindowToDesktop(win: BrowserWindow): Promise<void> {
       $exStyle = [BehvioDesktopWp]::GetWindowLong($wp, -20)
       [BehvioDesktopWp]::SetWindowLong($wp, -20, ($exStyle -bor 0x00000020 -bor 0x00000080 -bor 0x08000000)) | Out-Null
       [BehvioDesktopWp]::SetParent($wp, $script:workerw) | Out-Null
-      [BehvioDesktopWp]::SetWindowPos($wp, [IntPtr]::Zero, 0, 0, ${w}, ${h}, 0x0010 -bor 0x0040) | Out-Null
+      [BehvioDesktopWp]::SetWindowPos($wp, [IntPtr]::Zero, ${x}, ${y}, ${w}, ${h}, 0x0010 -bor 0x0040) | Out-Null
     }
   `;
   await runPowerShellUtf8(script, 6000).catch(() => {});
@@ -257,7 +281,7 @@ async function attachWindowToDesktop(win: BrowserWindow): Promise<void> {
 function startPauseMonitor() {
   if (pauseTimer) clearInterval(pauseTimer);
   pauseTimer = setInterval(async () => {
-    if (!wpWindow || wpWindow.isDestroyed() || !currentState.autoPauseOnGame) return;
+    if (wpWindows.length === 0 || !currentState.autoPauseOnGame) return;
     try {
       const out = await runPowerShellUtf8(
         `
@@ -291,14 +315,20 @@ function startPauseMonitor() {
         3000
       );
       const shouldPause = out.trim() === 'FULL';
-      if (shouldPause !== isPausedByGame && wpWindow && !wpWindow.isDestroyed()) {
+      if (shouldPause !== isPausedByGame) {
         isPausedByGame = shouldPause;
-        await wpWindow.webContents.executeJavaScript(`window.__behvioPause?.(${shouldPause ? 'true' : 'false'})`).catch(() => {});
+        for (const w of wpWindows) {
+          if (!w.isDestroyed()) {
+            await w.webContents
+              .executeJavaScript(`window.__behvioPause?.(${shouldPause ? 'true' : 'false'})`)
+              .catch(() => {});
+          }
+        }
       }
     } catch {
       // ignore
     }
-  }, 2500);
+  }, 5000);
 }
 
 async function launchWallpaperWindow(
@@ -307,50 +337,53 @@ async function launchWallpaperWindow(
   kind: 'video' | 'gif' | 'web'
 ): Promise<void> {
   stopWallpaper();
-  const primary = screen.getPrimaryDisplay();
+  const displays = screen.getAllDisplays();
+  const playerHtml = ensurePlayerHtml();
+  const fileUrl = sourcePath.startsWith('http')
+    ? sourcePath
+    : `file:///${sourcePath.replace(/\\/g, '/')}`;
 
-  wpWindow = new BrowserWindow({
-    x: primary.bounds.x,
-    y: primary.bounds.y,
-    width: primary.bounds.width,
-    height: primary.bounds.height,
-    frame: false,
-    skipTaskbar: true,
-    focusable: false,
-    show: false,
-    backgroundColor: '#050811',
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
-      backgroundThrottling: false,
-      webSecurity: false,
-    },
-  });
-
-  if (kind === 'web') {
-    await wpWindow.loadURL(sourcePath);
-  } else {
-    const playerHtml = ensurePlayerHtml();
-    const fileUrl = sourcePath.startsWith('http')
-      ? sourcePath
-      : `file:///${sourcePath.replace(/\\/g, '/')}`;
-    await wpWindow.loadFile(playerHtml, {
-      query: {
-        src: fileUrl,
-        kind,
-        muted: currentState.muted ? '1' : '0',
+  for (const disp of displays) {
+    const win = new BrowserWindow({
+      x: disp.bounds.x,
+      y: disp.bounds.y,
+      width: disp.bounds.width,
+      height: disp.bounds.height,
+      frame: false,
+      skipTaskbar: true,
+      focusable: false,
+      show: false,
+      backgroundColor: '#050811',
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        backgroundThrottling: false,
+        webSecurity: false,
       },
     });
-  }
 
-  if (!wpWindow || wpWindow.isDestroyed()) return;
-  wpWindow.setIgnoreMouseEvents(true);
-  await attachWindowToDesktop(wpWindow);
-  wpWindow.showInactive();
+    if (kind === 'web') {
+      await win.loadURL(sourcePath);
+    } else {
+      await win.loadFile(playerHtml, {
+        query: {
+          src: fileUrl,
+          kind,
+          muted: currentState.muted ? '1' : '0',
+        },
+      });
+    }
+
+    if (win.isDestroyed()) continue;
+    win.setIgnoreMouseEvents(true);
+    await attachWindowToDesktop(win, disp);
+    win.showInactive();
+    wpWindows.push(win);
+  }
 
   currentState = {
     ...currentState,
-    active: true,
+    active: wpWindows.length > 0,
     title,
     sourcePath,
     kind,
@@ -458,10 +491,12 @@ export async function setWallpaperSettings(opts: {
 }): Promise<WallpaperState> {
   if (typeof opts.muted === 'boolean') {
     currentState.muted = opts.muted;
-    if (wpWindow && !wpWindow.isDestroyed()) {
-      await wpWindow.webContents
-        .executeJavaScript(`window.__behvioSetMuted?.(${opts.muted ? 'true' : 'false'})`)
-        .catch(() => {});
+    for (const w of wpWindows) {
+      if (!w.isDestroyed()) {
+        await w.webContents
+          .executeJavaScript(`window.__behvioSetMuted?.(${opts.muted ? 'true' : 'false'})`)
+          .catch(() => {});
+      }
     }
   }
   if (typeof opts.autoPauseOnGame === 'boolean') {
@@ -472,7 +507,9 @@ export async function setWallpaperSettings(opts: {
 }
 
 export async function searchWallhaven(
-  query: string
+  query: string,
+  page = 1,
+  sorting: 'relevance' | 'toplist' | 'random' = 'relevance'
 ): Promise<{
   ok: boolean;
   items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
@@ -480,8 +517,8 @@ export async function searchWallhaven(
   try {
     const q = encodeURIComponent(query.trim() || 'Ataturk');
     const res = await net.fetch(
-      `https://wallhaven.cc/api/v1/search?q=${q}&purity=100&sorting=relevance`,
-      { headers: { 'User-Agent': 'BehvioStudio/1.3' } }
+      `https://wallhaven.cc/api/v1/search?q=${q}&purity=100&sorting=${sorting}&page=${page}`,
+      { headers: { 'User-Agent': 'BehvioStudio/1.4' } }
     );
     if (!res.ok) return { ok: false, items: [] };
     const json = (await res.json()) as {
@@ -499,6 +536,48 @@ export async function searchWallhaven(
       fullUrl: d.path,
       resolution: d.resolution || 'HD',
     }));
+    return { ok: true, items };
+  } catch {
+    return { ok: false, items: [] };
+  }
+}
+
+export async function searchRedditWallpapers(
+  subreddit = 'wallpapers'
+): Promise<{
+  ok: boolean;
+  items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
+}> {
+  try {
+    const safeSub = subreddit.replace(/[^a-zA-Z0-9_]/g, '') || 'wallpapers';
+    const res = await net.fetch(
+      `https://www.reddit.com/r/${safeSub}/hot.json?limit=60`,
+      { headers: { 'User-Agent': 'BehvioStudio/1.4' } }
+    );
+    if (!res.ok) return { ok: false, items: [] };
+    const json = (await res.json()) as {
+      data?: {
+        children?: Array<{
+          data?: {
+            id?: string;
+            title?: string;
+            url?: string;
+            thumbnail?: string;
+            over_18?: boolean;
+          };
+        }>;
+      };
+    };
+    const items = (json.data?.children || [])
+      .map((c) => c.data)
+      .filter((d): d is NonNullable<typeof d> => Boolean(d && !d.over_18 && d.url && /\.(jpg|jpeg|png|webp)$/i.test(d.url)))
+      .map((d) => ({
+        id: d.id || d.url!,
+        title: (d.title || 'Reddit 4K').slice(0, 48),
+        thumbUrl: d.url!,
+        fullUrl: d.url!,
+        resolution: `r/${safeSub}`,
+      }));
     return { ok: true, items };
   } catch {
     return { ok: false, items: [] };
@@ -544,14 +623,16 @@ export function stopWallpaper(): WallpaperState {
     pauseTimer = null;
   }
   isPausedByGame = false;
-  if (wpWindow && !wpWindow.isDestroyed()) {
-    try {
-      wpWindow.destroy();
-    } catch {
-      // ignore
+  for (const w of wpWindows) {
+    if (!w.isDestroyed()) {
+      try {
+        w.destroy();
+      } catch {
+        // ignore
+      }
     }
   }
-  wpWindow = null;
+  wpWindows = [];
   currentState = { ...currentState, active: false, pausedByGame: false };
   saveState(currentState);
   return getWallpaperState();

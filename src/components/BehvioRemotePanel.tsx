@@ -401,12 +401,24 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
 
           <div className="flex items-center gap-2">
             {connState === 'idle' ? (
-              <button
-                onClick={handleConnect}
-                className="px-6 py-2.5 rounded-xl text-xs font-black bg-gradient-to-r from-violet-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-white cursor-pointer"
-              >
-                Bağlan ve Kontrol Et
-              </button>
+              <>
+                <button
+                  onClick={handleConnect}
+                  className="px-6 py-2.5 rounded-xl text-xs font-black bg-gradient-to-r from-violet-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-white cursor-pointer"
+                >
+                  Bağlan ve Kontrol Et
+                </button>
+                <button
+                  onClick={() => {
+                    setTargetId(myId);
+                    setTargetPass(myPass);
+                    onNotify('Kendi kimliğin dolduruldu — "Bağlan ve Kontrol Et" ile anında test edebilirsin.', 'info');
+                  }}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-slate-200 cursor-pointer"
+                >
+                  Kendinle Test Et
+                </button>
+              </>
             ) : (
               <button
                 onClick={cleanupPeer}

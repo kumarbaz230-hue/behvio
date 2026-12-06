@@ -89,7 +89,9 @@ import {
   applyStaticWallpaper,
   fetchCommunityWallpapers,
   getWallpaperState,
+  listWallpaperDisplays,
   pickAndApplyLocalWallpaper,
+  searchRedditWallpapers,
   searchWallhaven,
   setWallpaperSettings,
   stopWallpaper,
@@ -499,6 +501,9 @@ function setupAutoUpdater() {
   }, 1000 * 60 * 30);
 }
 
+app.commandLine.appendSwitch('ignore-gpu-blocklist');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+
 app.whenReady().then(() => {
   session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
     desktopCapturer
@@ -737,7 +742,15 @@ ipcMain.handle('wallpaper:applyCommunity', async (_e, item) => applyCommunityWal
 ipcMain.handle('wallpaper:pickLocal', async () => pickAndApplyLocalWallpaper(mainWindow));
 ipcMain.handle('wallpaper:setSettings', async (_e, opts) => setWallpaperSettings(opts));
 ipcMain.handle('wallpaper:stop', async () => stopWallpaper());
-ipcMain.handle('wallpaper:searchWallhaven', async (_e, query: string) => searchWallhaven(query));
+ipcMain.handle('wallpaper:listDisplays', async () => listWallpaperDisplays());
+ipcMain.handle(
+  'wallpaper:searchWallhaven',
+  async (_e, query: string, page = 1, sorting: 'relevance' | 'toplist' | 'random' = 'relevance') =>
+    searchWallhaven(query, page, sorting)
+);
+ipcMain.handle('wallpaper:searchReddit', async (_e, subreddit = 'wallpapers') =>
+  searchRedditWallpapers(subreddit)
+);
 ipcMain.handle('wallpaper:applyStatic', async (_e, imageUrl: string, title: string) =>
   applyStaticWallpaper(imageUrl, title)
 );
