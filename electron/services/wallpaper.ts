@@ -543,41 +543,48 @@ export async function searchWallhaven(
 }
 
 export async function searchRedditWallpapers(
-  subreddit = 'wallpapers'
+  topic = 'Ataturk'
 ): Promise<{
   ok: boolean;
   items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
 }> {
   try {
-    const safeSub = subreddit.replace(/[^a-zA-Z0-9_]/g, '') || 'wallpapers';
-    const res = await net.fetch(
-      `https://www.reddit.com/r/${safeSub}/hot.json?limit=60`,
-      { headers: { 'User-Agent': 'BehvioStudio/1.4' } }
-    );
+    const q = encodeURIComponent(topic.trim() || 'Ataturk');
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrnamespace=6&gsrlimit=36&prop=imageinfo&iiprop=url|size&iiurlwidth=640&format=json`;
+    const res = await net.fetch(url, { headers: { 'User-Agent': 'BehvioStudio/1.4 (contact@behvio.app)' } });
     if (!res.ok) return { ok: false, items: [] };
     const json = (await res.json()) as {
-      data?: {
-        children?: Array<{
-          data?: {
-            id?: string;
+      query?: {
+        pages?: Record<
+          string,
+          {
+            pageid: number;
             title?: string;
-            url?: string;
-            thumbnail?: string;
-            over_18?: boolean;
-          };
-        }>;
+            imageinfo?: Array<{
+              url?: string;
+              thumburl?: string;
+              width?: number;
+              height?: number;
+            }>;
+          }
+        >;
       };
     };
-    const items = (json.data?.children || [])
-      .map((c) => c.data)
-      .filter((d): d is NonNullable<typeof d> => Boolean(d && !d.over_18 && d.url && /\.(jpg|jpeg|png|webp)$/i.test(d.url)))
-      .map((d) => ({
-        id: d.id || d.url!,
-        title: (d.title || 'Reddit 4K').slice(0, 48),
-        thumbUrl: d.url!,
-        fullUrl: d.url!,
-        resolution: `r/${safeSub}`,
-      }));
+    const pages = Object.values(json.query?.pages || {});
+    const items = pages
+      .map((p) => {
+        const info = p.imageinfo?.[0];
+        if (!info?.url || !/\.(jpg|jpeg|png|webp)(\?|$)/i.test(info.url)) return null;
+        if ((info.width || 0) < 800 || (info.height || 0) < 500) return null;
+        return {
+          id: String(p.pageid),
+          title: (p.title || 'HD Wallpaper').replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '').slice(0, 48),
+          thumbUrl: info.thumburl || info.url,
+          fullUrl: info.url,
+          resolution: `${info.width}x${info.height}`,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
     return { ok: true, items };
   } catch {
     return { ok: false, items: [] };

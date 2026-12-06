@@ -459,13 +459,15 @@ async function downloadAndLaunchUpdate(
       ws.end();
     });
 
-    // Stop helper binaries & exit Behvio cleanly, then launch installer reliably via PowerShell
-    const psCmd = `Start-Sleep -Milliseconds 1200; Get-Process -Name 'Behvio','Magpie','PresentMon','behvio-netshield','tun2socks','warp-plus' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 600; Start-Process -FilePath '${outPath.replace(/'/g, "''")}'`;
-    spawn(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', psCmd],
-      { detached: true, stdio: 'ignore', windowsHide: true }
-    ).unref();
+    // Launch downloaded installer reliably via Windows ShellExecute (independent of Behvio process exit)
+    const openErr = await shell.openPath(outPath);
+    if (openErr) {
+      spawn('cmd.exe', ['/c', `start "" "${outPath}"`], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      }).unref();
+    }
     setTimeout(() => {
       isQuitting = true;
       setFrameGenMetricsListener(() => {});
@@ -483,7 +485,7 @@ async function downloadAndLaunchUpdate(
         shutdownOptimizer();
       } catch {}
       app.exit(0);
-    }, 100);
+    }, 800);
     return { ok: true, message: 'Uygulama kapatılıyor ve yeni sürüm kurulumu başlatılıyor...' };
   } catch (err) {
     const msg = `Güncelleme hatası: ${err instanceof Error ? err.message : String(err)}`;

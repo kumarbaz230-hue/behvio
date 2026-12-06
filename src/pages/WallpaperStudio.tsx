@@ -317,7 +317,7 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
         <button
           onClick={() => {
             setSourceTab('reddit');
-            if (redditItems.length === 0) runRedditSearch('wallpapers');
+            if (redditItems.length === 0) runRedditSearch('Ataturk');
           }}
           className={`px-4 py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
             sourceTab === 'reddit'
@@ -325,7 +325,7 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
               : 'bg-white/[0.04] border-white/10 text-slate-400 hover:text-white'
           }`}
         >
-          Reddit 4K / AMOLED / Ultrawide
+          🇹🇷 Atatürk & Türkiye Ultra-HD Arşivi
         </button>
       </div>
 
@@ -333,10 +333,13 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ lang, onNotify
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
             {[
-              ['wallpapers', 'r/wallpapers'],
-              ['amoledbackgrounds', 'AMOLED Siyah'],
-              ['WidescreenWallpaper', 'Ultrawide 21:9'],
-              ['wallpaper', 'r/wallpaper'],
+              ['Ataturk', '🇹🇷 Atatürk'],
+              ['Anitkabir', '🇹🇷 Anıtkabir'],
+              ['Istanbul sunset', '🇹🇷 İstanbul'],
+              ['Turkish flag', '🇹🇷 Türk Bayrağı'],
+              ['Cappadocia', '🇹🇷 Kapadokya'],
+              ['Milky Way galaxy', '🌌 Uzay & Galaksi'],
+              ['Aurora borealis', '✨ Kuzey Işıkları'],
             ].map(([sub, lbl]) => (
               <button
                 key={sub}

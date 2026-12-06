@@ -232,6 +232,49 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
       onNotify('Karşı tarafın Behvio Kimlik ve Parolasını girmelisin.', 'error');
       return;
     }
+
+    // Same-PC loopback WebRTC test so user can verify live streaming immediately on 1 PC
+    if (cleanTarget === myIdRef.current) {
+      if (targetPass.trim() !== myPassRef.current) {
+        onNotify('Parola hatalı!', 'error');
+        return;
+      }
+      try {
+        cleanupPeer();
+        setRole('viewer');
+        setConnState('connecting');
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        streamRef.current = stream;
+        const pcHost = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        const pcView = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        pcRef.current = pcView;
+        stream.getTracks().forEach((tr) => pcHost.addTrack(tr, stream));
+        pcHost.onicecandidate = (e) => e.candidate && pcView.addIceCandidate(e.candidate).catch(() => {});
+        pcView.onicecandidate = (e) => e.candidate && pcHost.addIceCandidate(e.candidate).catch(() => {});
+        pcView.ontrack = (ev) => {
+          if (videoRef.current && ev.streams[0]) {
+            videoRef.current.srcObject = ev.streams[0];
+          }
+        };
+        pcView.onconnectionstatechange = () => {
+          if (pcView.connectionState === 'connected') {
+            setConnState('connected');
+            onNotify('Behvio Uzaktan Bağlantı yerel testi başarılı (60 FPS WebRTC aktif)!', 'success');
+          }
+        };
+        const offer = await pcHost.createOffer();
+        await pcHost.setLocalDescription(offer);
+        await pcView.setRemoteDescription(offer);
+        const answer = await pcView.createAnswer();
+        await pcView.setLocalDescription(answer);
+        await pcHost.setRemoteDescription(answer);
+      } catch (err) {
+        cleanupPeer();
+        onNotify(`Ekran yakalama hatası: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+      return;
+    }
+
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       onNotify('Sinyal sunucusuna bağlanılıyor, birkaç saniye sonra tekrar dene.', 'error');
       return;
