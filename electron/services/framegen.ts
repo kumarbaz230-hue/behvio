@@ -537,9 +537,11 @@ function buildHudHtml(): string {
       box.className = 'hud ' + (style === 'transparent' ? 'transparent' : 'glass');
       document.getElementById('mode').textContent = '⚡ ' + m.modeLabel;
       document.getElementById('scale').textContent = m.scaleLabel;
-      document.getElementById('outFps').textContent = String(m.outputFps);
-      document.getElementById('baseFps').textContent = m.baseFps + ' → ' + m.outputFps + ' FPS • ' + m.frameTimeMs + ' ms';
-      document.getElementById('lowFps').textContent = m.onePercentLowFps + ' FPS';
+      document.getElementById('outFps').textContent = m.outputFps > 0 ? String(m.outputFps) : '--';
+      document.getElementById('baseFps').textContent = m.baseFps > 0
+        ? (m.baseFps + ' FPS • ' + m.frameTimeMs + ' ms')
+        : 'Veri Yok (Oyun bekleniyor)';
+      document.getElementById('lowFps').textContent = m.onePercentLowFps > 0 ? (m.onePercentLowFps + ' FPS') : '--';
       document.getElementById('gpu').textContent = m.gpuLoad + '%';
       document.getElementById('temp').textContent = m.gpuTemp ? ('• ' + m.gpuTemp + '°C') : '';
       document.getElementById('cpu').textContent = m.cpuLoad + '%';
@@ -641,15 +643,6 @@ export async function startHudOverlay(opts?: Partial<FrameGenOptions>): Promise<
         baseFps = pmData.fps;
         onePercentLowFps = pmData.onePercentLowFps;
         frameTimeMs = pmData.frameTimeMs;
-      } else {
-        const raf = (await hudWindow.webContents
-          .executeJavaScript(
-            '({ fps: window.__rafFps || 0, low: window.__rafLow || 0, ms: window.__rafMs || 0 })'
-          )
-          .catch(() => ({ fps: 0, low: 0, ms: 0 }))) as { fps: number; low: number; ms: number };
-        baseFps = raf.fps > 0 ? raf.fps : monitorHz;
-        onePercentLowFps = raf.low > 0 ? raf.low : Math.max(1, Math.round(baseFps * 0.85));
-        frameTimeMs = raf.ms > 0 ? raf.ms : Math.round((1000 / Math.max(1, baseFps)) * 10) / 10;
       }
 
       frameTimeHistory = [...frameTimeHistory.slice(-27), frameTimeMs];

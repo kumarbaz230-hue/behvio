@@ -56,6 +56,7 @@ import {
   pickWireGuardConf,
   pingGameServers,
   resetCountryRoute,
+  runNetShieldDiagnostics,
 } from './services/network';
 import {
   getFrameGenEnvironment,
@@ -163,6 +164,21 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//i.test(url)) {
+      shell.openExternal(url).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, navUrl) => {
+    const allowedDev = devUrl && navUrl.startsWith(devUrl);
+    const allowedFile = navUrl.startsWith('file:///');
+    if (!allowedDev && !allowedFile) {
+      event.preventDefault();
+    }
   });
 
   mainWindow.once('ready-to-show', () => {
@@ -608,7 +624,10 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
-  shutdownOptimizer();
+  try { stopHudOverlay(); } catch {}
+  try { stopWallpaper(); } catch {}
+  try { stopRemoteInput(); } catch {}
+  try { shutdownOptimizer(); } catch {}
 });
 
 app.on('window-all-closed', () => {
@@ -629,7 +648,10 @@ ipcMain.handle('window:maximize', () => {
 });
 ipcMain.handle('window:close', () => mainWindow?.close());
 ipcMain.handle('shell:openPath', async (_e, targetPath: string) => {
-  await shell.openPath(targetPath);
+  if (typeof targetPath !== 'string' || !targetPath.trim()) return;
+  const resolved = path.resolve(targetPath.trim());
+  if (!fs.existsSync(resolved)) return;
+  await shell.openPath(resolved);
 });
 ipcMain.handle('shell:getDataDir', async () => {
   const root = getAppDataRoot();
@@ -637,7 +659,10 @@ ipcMain.handle('shell:getDataDir', async () => {
   return root;
 });
 ipcMain.handle('shell:openExternal', async (_e, url: string) => {
-  await shell.openExternal(url);
+  if (typeof url !== 'string' || !/^https:\/\//i.test(url.trim())) {
+    throw new Error('Yalnızca güvenli HTTPS bağlantıları açılabilir.');
+  }
+  await shell.openExternal(url.trim());
 });
 ipcMain.handle('updater:check', async () => checkGithubReleaseUpdate());
 ipcMain.handle(
@@ -816,6 +841,7 @@ ipcMain.handle('network:resetRoute', async (_e, interfaceAlias: string) =>
 );
 ipcMain.handle('network:pickWgConf', async () => pickWireGuardConf(mainWindow));
 ipcMain.handle('network:flushDns', async () => flushDnsCache());
+ipcMain.handle('network:diagnoseNetShield', async () => runNetShieldDiagnostics());
 
 // Live Wallpaper Studio (WorkerW Desktop Engine + Taiizor/Store Community Catalog)
 ipcMain.handle('wallpaper:fetchCommunity', async (_e, force = false) =>

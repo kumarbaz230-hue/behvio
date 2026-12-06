@@ -373,9 +373,9 @@ async function launchWallpaperWindow(
         nodeIntegration: false,
         contextIsolation: true,
         backgroundThrottling: false,
-        webSecurity: false,
       },
     });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
     if (kind === 'web') {
       await win.loadURL(sourcePath);

@@ -622,6 +622,82 @@ exit 0
   };
 }
 
+export interface NetShieldDiagnostics {
+  serviceState: 'RUNNING' | 'STOPPED' | 'NOT_INSTALLED' | 'UNKNOWN';
+  driverState: 'RUNNING' | 'STOPPED' | 'NOT_INSTALLED' | 'UNKNOWN';
+  processRunning: boolean;
+  dnsOk: boolean;
+  discordOk: boolean;
+  discordApiOk: boolean;
+  httpsOk: boolean;
+  latencyMs: number | null;
+  summary: string;
+}
+
+async function probeHttps(url: string, timeoutMs = 3500): Promise<{ ok: boolean; status: number; ms: number }> {
+  const t0 = Date.now();
+  try {
+    const res = await fetch(url, {
+      method: 'HEAD',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'User-Agent': 'Behvio-NetShield-Diag/1.5' },
+    });
+    return { ok: res.status > 0 && res.status < 500, status: res.status, ms: Date.now() - t0 };
+  } catch {
+    return { ok: false, status: 0, ms: Date.now() - t0 };
+  }
+}
+
+export async function runNetShieldDiagnostics(): Promise<NetShieldDiagnostics> {
+  const [svcOut, drvOut, procRunning, dnsOk, discordProbe, apiProbe, httpsProbe] = await Promise.all([
+    execFileAsync('sc.exe', ['query', 'GoodbyeDPI'], { windowsHide: true, timeout: 3000 })
+      .then((r) => r.stdout)
+      .catch(() => 'NOT_INSTALLED'),
+    execFileAsync('sc.exe', ['query', 'WinDivert1.4'], { windowsHide: true, timeout: 3000 })
+      .then((r) => r.stdout)
+      .catch(() => 'NOT_INSTALLED'),
+    isNetShieldRunningFast(),
+    import('dns').then((d) =>
+      d.promises
+        .resolve4('discord.com')
+        .then((addrs) => addrs.length > 0)
+        .catch(() => false)
+    ),
+    probeHttps('https://discord.com', 3500),
+    probeHttps('https://discord.com/api/v10/gateway', 3500),
+    probeHttps('https://www.google.com', 3000),
+  ]);
+
+  const parseState = (txt: string): 'RUNNING' | 'STOPPED' | 'NOT_INSTALLED' | 'UNKNOWN' => {
+    if (/NOT_INSTALLED|1060/.test(txt)) return 'NOT_INSTALLED';
+    if (/RUNNING/.test(txt)) return 'RUNNING';
+    if (/STOPPED/.test(txt)) return 'STOPPED';
+    return 'UNKNOWN';
+  };
+
+  const serviceState = parseState(svcOut);
+  const driverState = parseState(drvOut);
+  const summary =
+    discordProbe.ok && apiProbe.ok
+      ? `Discord ve API erişilebilir (${apiProbe.ms} ms).`
+      : procRunning
+      ? 'NetShield çalışıyor ancak Discord hâlâ engelleniyor — Mod 2 veya Mod 3 deneyin.'
+      : 'NetShield kapalı veya Discord erişimi engelli.';
+
+  return {
+    serviceState,
+    driverState,
+    processRunning: procRunning,
+    dnsOk,
+    discordOk: discordProbe.ok,
+    discordApiOk: apiProbe.ok,
+    httpsOk: httpsProbe.ok,
+    latencyMs: apiProbe.ok ? apiProbe.ms : null,
+    summary,
+  };
+}
+
 export async function enableDpiBypass(
   _interfaceAlias: string,
   dpiMode: 'mode1' | 'mode2' | 'mode3' = 'mode1'
@@ -684,9 +760,14 @@ exit 0
   }
 
   if (alive) {
+    const apiCheck = await probeHttps('https://discord.com/api/v10/gateway', 3500);
+    const modeLabel =
+      dpiMode === 'mode2' ? 'Mod 2: Katı ISS' : dpiMode === 'mode3' ? 'Mod 3: Modern -9' : 'Mod 1: Standart -5';
     return {
       ok: true,
-      message: `Behvio NetShield (${dpiMode === 'mode2' ? 'Mod 2: Katı ISS' : dpiMode === 'mode3' ? 'Mod 3: Modern -9' : 'Mod 1: Standart -5'}) Windows servisi olarak aktif! Discord ve kısıtlı sitelere girebilirsin.`,
+      message: apiCheck.ok
+        ? `Behvio NetShield (${modeLabel}) aktif ve Discord API erişimi doğrulandı (${apiCheck.ms} ms)!`
+        : `Behvio NetShield (${modeLabel}) servisi başlatıldı, ancak Discord API henüz yanıt vermedi — Mod 2 veya Mod 3'ü deneyebilirsin.`,
     };
   }
 
@@ -699,14 +780,14 @@ exit 0
 export async function disableDpiBypass(
   _interfaceAlias: string
 ): Promise<{ ok: boolean; message: string }> {
+  // Only stop/delete Behvio's GoodbyeDPI service and behvio-netshield.exe;
+  // do NOT force-stop third-party WinDivert consumers.
   const psScript = `
 $ErrorActionPreference = 'SilentlyContinue'
 sc.exe stop "GoodbyeDPI" 2>&1 | Out-Null
 sc.exe delete "GoodbyeDPI" 2>&1 | Out-Null
-Get-Process -Name 'behvio-netshield','goodbyedpi' | Stop-Process -Force
+Get-Process -Name 'behvio-netshield' | Stop-Process -Force
 Start-Sleep -Milliseconds 200
-sc.exe stop "WinDivert1.4" 2>&1 | Out-Null
-sc.exe stop "WinDivert" 2>&1 | Out-Null
 ipconfig /flushdns | Out-Null
 exit 0
 `;

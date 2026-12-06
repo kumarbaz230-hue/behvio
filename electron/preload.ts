@@ -135,6 +135,7 @@ const behvioApi = {
       ipcRenderer.invoke('network:resetRoute', interfaceAlias),
     pickWgConf: () => ipcRenderer.invoke('network:pickWgConf'),
     flushDns: () => ipcRenderer.invoke('network:flushDns'),
+    diagnoseNetShield: () => ipcRenderer.invoke('network:diagnoseNetShield'),
   },
   autopatch: {
     scan: () => ipcRenderer.invoke('autopatch:scan'),

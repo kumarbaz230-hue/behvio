@@ -527,6 +527,17 @@ export interface BehvioBridge {
     resetRoute: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
     pickWgConf: () => Promise<{ ok: boolean; path?: string; name?: string }>;
     flushDns: () => Promise<{ ok: boolean; message: string }>;
+    diagnoseNetShield: () => Promise<{
+      serviceState: 'RUNNING' | 'STOPPED' | 'NOT_INSTALLED' | 'UNKNOWN';
+      driverState: 'RUNNING' | 'STOPPED' | 'NOT_INSTALLED' | 'UNKNOWN';
+      processRunning: boolean;
+      dnsOk: boolean;
+      discordOk: boolean;
+      discordApiOk: boolean;
+      httpsOk: boolean;
+      latencyMs: number | null;
+      summary: string;
+    }>;
   };
   autopatch: {
     scan: () => Promise<AutoPatchGameItem[]>;

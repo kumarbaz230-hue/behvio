@@ -1,17 +1,21 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { spawn, ChildProcess } from 'child_process';
 import { desktopCapturer } from 'electron';
 import { getCacheDir, getStateDir } from '../paths';
 
 const REMOTE_ID_FILE = getStateDir('remote_identity.json');
 let inputProc: ChildProcess | null = null;
+const pressedKeys = new Set<number>();
+const pressedButtons = new Set<number>();
 
 function randomPassword(): string {
-  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(8);
   let out = '';
-  for (let i = 0; i < 6; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < 8; i++) {
+    out += chars[bytes[i] % chars.length];
   }
   return out;
 }
@@ -122,14 +126,68 @@ function ensureInputProcess(): ChildProcess | null {
   return inputProc;
 }
 
+function validateAndNormalizeCommand(line: string): string | null {
+  if (typeof line !== 'string' || line.length > 64) return null;
+  const parts = line.trim().split('|');
+  const cmd = parts[0];
+  if (cmd === 'M' && parts.length === 3) {
+    const x = Number(parts[1]);
+    const y = Number(parts[2]);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return null;
+    return `M|${x.toFixed(4)}|${y.toFixed(4)}`;
+  }
+  if ((cmd === 'MD' || cmd === 'MU') && (parts.length === 2 || parts.length === 4)) {
+    const btn = Number(parts[1]);
+    if (![0, 1, 2].includes(btn)) return null;
+    if (cmd === 'MD') pressedButtons.add(btn);
+    else pressedButtons.delete(btn);
+    if (parts.length === 4) {
+      const x = Number(parts[2]);
+      const y = Number(parts[3]);
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1) return null;
+      return `${cmd}|${btn}|${x.toFixed(4)}|${y.toFixed(4)}`;
+    }
+    return `${cmd}|${btn}`;
+  }
+  if (cmd === 'W' && parts.length === 2) {
+    const delta = Math.trunc(Number(parts[1]));
+    if (!Number.isFinite(delta) || delta < -1200 || delta > 1200) return null;
+    return `W|${delta}`;
+  }
+  if ((cmd === 'KD' || cmd === 'KU') && parts.length === 2) {
+    const vk = Math.trunc(Number(parts[1]));
+    if (!Number.isFinite(vk) || vk < 1 || vk > 254) return null;
+    if (cmd === 'KD') pressedKeys.add(vk);
+    else pressedKeys.delete(vk);
+    return `${cmd}|${vk}`;
+  }
+  return null;
+}
+
 export function injectRemoteInput(line: string): void {
+  const safe = validateAndNormalizeCommand(line);
+  if (!safe) return;
   const p = ensureInputProcess();
   if (p?.stdin?.writable) {
-    p.stdin.write(`${line}\n`);
+    p.stdin.write(`${safe}\n`);
   }
 }
 
 export function stopRemoteInput(): void {
+  if (inputProc?.stdin?.writable) {
+    try {
+      for (const vk of pressedKeys) {
+        inputProc.stdin.write(`KU|${vk}\n`);
+      }
+      for (const btn of pressedButtons) {
+        inputProc.stdin.write(`MU|${btn}\n`);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  pressedKeys.clear();
+  pressedButtons.clear();
   if (inputProc) {
     try {
       inputProc.kill();
