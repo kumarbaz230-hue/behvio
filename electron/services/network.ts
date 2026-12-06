@@ -642,10 +642,23 @@ export async function enableDpiBypass(
   const exeEsc = exePath.replace(/'/g, "''");
   const dirEsc = netDir.replace(/'/g, "''");
 
+  const safeAlias = (_interfaceAlias || '').replace(/[^a-zA-Z0-9\s._()-]/g, '').trim();
+  const dnsStep = safeAlias
+    ? `Set-DnsClientServerAddress -InterfaceAlias '${safeAlias}' -ServerAddresses ('1.1.1.1','1.0.0.1') -ErrorAction SilentlyContinue`
+    : `$ad = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.HardwareInterface -eq $true -and $_.Name -ne 'BehvioVPN' } | Select-Object -First 1; if ($ad) { Set-DnsClientServerAddress -InterfaceIndex $ad.ifIndex -ServerAddresses ('1.1.1.1','1.0.0.1') -ErrorAction SilentlyContinue }`;
+
   const directLaunch = `
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     try {
-      Start-Process -FilePath '${exeEsc}' -WorkingDirectory '${dirEsc}' -ArgumentList @('-5','--dns-addr','77.88.8.8','--dns-port','1253','--dnsv6-addr','2a02:6b8::feed:0ff','--dnsv6-port','1253') -Verb RunAs -WindowStyle Hidden
-      Start-Sleep -Milliseconds 180
+      ${dnsStep}
+      ipconfig /flushdns | Out-Null
+      $args = @('-5','--set-ttl','5','--dns-addr','77.88.8.8','--dns-port','1253','--dnsv6-addr','2a02:6b8::feed:0ff','--dnsv6-port','1253')
+      if ($isAdmin) {
+        Start-Process -FilePath '${exeEsc}' -WorkingDirectory '${dirEsc}' -ArgumentList $args -WindowStyle Hidden
+      } else {
+        Start-Process -FilePath '${exeEsc}' -WorkingDirectory '${dirEsc}' -ArgumentList $args -Verb RunAs -WindowStyle Hidden
+      }
+      Start-Sleep -Milliseconds 300
       Write-Output 'LAUNCHED'
     } catch {
       Write-Output 'CANCELLED'

@@ -46,15 +46,27 @@ const SKIP_DIRS = new Set([
   'maps',
   'paks',
   'localization',
+  'assets',
+  'saves',
+  'mods',
+  'shaders',
+  'shader',
+  'streamingassets',
+  'node_modules',
   '__pycache__',
   '.git',
 ]);
 
-function walkForUpscalers(dir: string, depth = 0, maxDepth = 9, found: string[] = []): string[] {
-  if (depth > maxDepth || !fs.existsSync(dir)) return found;
+async function walkForUpscalers(
+  dir: string,
+  depth = 0,
+  maxDepth = 5,
+  found: string[] = []
+): Promise<string[]> {
+  if (depth > maxDepth) return found;
   let entries: fs.Dirent[];
   try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
   } catch {
     return found;
   }
@@ -65,7 +77,7 @@ function walkForUpscalers(dir: string, depth = 0, maxDepth = 9, found: string[] 
     if (entry.isFile() && TARGET_DLLS[lower]) {
       found.push(full);
     } else if (entry.isDirectory() && !SKIP_DIRS.has(lower)) {
-      walkForUpscalers(full, depth + 1, maxDepth, found);
+      await walkForUpscalers(full, depth + 1, maxDepth, found);
     }
   }
   return found;
@@ -219,7 +231,7 @@ export async function scanUpscalers(games: InstalledGame[]): Promise<UpscalerEnt
   }> = [];
 
   for (const game of games) {
-    const matches = walkForUpscalers(game.installPath);
+    const matches = await walkForUpscalers(game.installPath);
     for (const filePath of matches) {
       const fileName = path.basename(filePath);
       const def = TARGET_DLLS[fileName.toLowerCase()];

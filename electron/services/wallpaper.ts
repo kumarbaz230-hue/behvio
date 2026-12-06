@@ -209,38 +209,47 @@ async function attachWindowToDesktop(win: BrowserWindow): Promise<void> {
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
         [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+        [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
       }
 "@
-    $progman = [BehvioDesktopWp]::FindWindow("Progman", $null)
+    $progman = [BehvioDesktopWp]::FindWindow("Progman", "Program Manager")
+    if ($progman -eq [IntPtr]::Zero) { $progman = [BehvioDesktopWp]::FindWindow("Progman", $null) }
     [IntPtr]$res = [IntPtr]::Zero
     [BehvioDesktopWp]::SendMessageTimeout($progman, 0x052C, [IntPtr]::new(0x0D), [IntPtr]::new(1), 0, 1000, [ref]$res) | Out-Null
-
-    $script:workerw = [IntPtr]::Zero
-    $cb = [BehvioDesktopWp+EnumWindowsProc]{
-      param([IntPtr]$tophandle, [IntPtr]$lparam)
-      $shell = [BehvioDesktopWp]::FindWindowEx($tophandle, [IntPtr]::Zero, "SHELLDLL_DefView", $null)
-      if ($shell -ne [IntPtr]::Zero) {
-        $script:workerw = [BehvioDesktopWp]::FindWindowEx([IntPtr]::Zero, $tophandle, "WorkerW", $null)
-      }
-      return $true
-    }
-    [BehvioDesktopWp]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
-
-    if ($script:workerw -eq [IntPtr]::Zero) {
-      $script:workerw = [BehvioDesktopWp]::FindWindowEx($progman, [IntPtr]::Zero, "WorkerW", $null)
-    }
-    if ($script:workerw -eq [IntPtr]::Zero) {
-      $script:workerw = $progman
-    }
 
     $wp = [IntPtr]::new([int64]${hwndVal})
     $style = [BehvioDesktopWp]::GetWindowLong($wp, -16)
     $style = ($style -band (-bnot 0x80000000)) -bor 0x40000000
     [BehvioDesktopWp]::SetWindowLong($wp, -16, $style) | Out-Null
-    $exStyle = [BehvioDesktopWp]::GetWindowLong($wp, -20)
-    [BehvioDesktopWp]::SetWindowLong($wp, -20, ($exStyle -bor 0x00000080 -bor 0x00000020)) | Out-Null
-    [BehvioDesktopWp]::SetParent($wp, $script:workerw) | Out-Null
-    [BehvioDesktopWp]::SetWindowPos($wp, [IntPtr]::Zero, 0, 0, ${w}, ${h}, 0x0010 -bor 0x0040) | Out-Null
+
+    # Check Windows 11 24H2/25H2 hierarchy: SHELLDLL_DefView is a direct child of Progman
+    $shellInProgman = [BehvioDesktopWp]::FindWindowEx($progman, [IntPtr]::Zero, "SHELLDLL_DefView", $null)
+    if ($shellInProgman -ne [IntPtr]::Zero) {
+      $exStyle = [BehvioDesktopWp]::GetWindowLong($wp, -20)
+      $exStyle = $exStyle -bor 0x00080000 -bor 0x00000020 -bor 0x00000080 -bor 0x08000000
+      [BehvioDesktopWp]::SetWindowLong($wp, -20, $exStyle) | Out-Null
+      [BehvioDesktopWp]::SetLayeredWindowAttributes($wp, 0, 255, 2) | Out-Null
+      [BehvioDesktopWp]::SetParent($wp, $progman) | Out-Null
+      # Place directly BEHIND SHELLDLL_DefView (behind desktop icons, never blocking clicks!)
+      [BehvioDesktopWp]::SetWindowPos($wp, $shellInProgman, 0, 0, ${w}, ${h}, 0x0010 -bor 0x0040) | Out-Null
+    } else {
+      # Classic Windows 10 / Windows 11 23H2: top-level WorkerW sibling behind SHELLDLL_DefView
+      $script:workerw = [IntPtr]::Zero
+      $cb = [BehvioDesktopWp+EnumWindowsProc]{
+        param([IntPtr]$tophandle, [IntPtr]$lparam)
+        $shell = [BehvioDesktopWp]::FindWindowEx($tophandle, [IntPtr]::Zero, "SHELLDLL_DefView", $null)
+        if ($shell -ne [IntPtr]::Zero) {
+          $script:workerw = [BehvioDesktopWp]::FindWindowEx([IntPtr]::Zero, $tophandle, "WorkerW", $null)
+        }
+        return $true
+      }
+      [BehvioDesktopWp]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
+      if ($script:workerw -eq [IntPtr]::Zero) { $script:workerw = $progman }
+      $exStyle = [BehvioDesktopWp]::GetWindowLong($wp, -20)
+      [BehvioDesktopWp]::SetWindowLong($wp, -20, ($exStyle -bor 0x00000020 -bor 0x00000080 -bor 0x08000000)) | Out-Null
+      [BehvioDesktopWp]::SetParent($wp, $script:workerw) | Out-Null
+      [BehvioDesktopWp]::SetWindowPos($wp, [IntPtr]::Zero, 0, 0, ${w}, ${h}, 0x0010 -bor 0x0040) | Out-Null
+    }
   `;
   await runPowerShellUtf8(script, 6000).catch(() => {});
 }
@@ -335,8 +344,9 @@ async function launchWallpaperWindow(
   }
 
   if (!wpWindow || wpWindow.isDestroyed()) return;
-  wpWindow.showInactive();
+  wpWindow.setIgnoreMouseEvents(true);
   await attachWindowToDesktop(wpWindow);
+  wpWindow.showInactive();
 
   currentState = {
     ...currentState,

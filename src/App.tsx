@@ -8,6 +8,7 @@ import { HardwareLab } from './pages/HardwareLab';
 import { GamesLibrary } from './pages/GamesLibrary';
 import { UpscalerHub } from './pages/UpscalerHub';
 import { FrameGenStudio } from './pages/FrameGenStudio';
+import { OsdStudio } from './pages/OsdStudio';
 import { WallpaperStudio } from './pages/WallpaperStudio';
 import { ToolboxHub } from './pages/ToolboxHub';
 import { PatchHub } from './pages/PatchHub';
@@ -454,6 +455,8 @@ export default function App() {
               {activeTab === 'upscaler' && <UpscalerHub onNotify={notify} lang={lang} t={t} />}
 
               {activeTab === 'framegen' && <FrameGenStudio lang={lang} onNotify={notify} />}
+
+              {activeTab === 'osd' && <OsdStudio lang={lang} onNotify={notify} />}
 
               {activeTab === 'wallpaper' && <WallpaperStudio lang={lang} onNotify={notify} />}
 

@@ -373,6 +373,7 @@ export type NavTab =
   | 'games'
   | 'upscaler'
   | 'framegen'
+  | 'osd'
   | 'wallpaper'
   | 'toolbox'
   | 'patchhub'
@@ -577,17 +578,28 @@ export interface BehvioBridge {
     }>;
     getMacroStatus: () => Promise<{ running: boolean }>;
     startMacro: (opts: {
-      mode: 'mouse-left' | 'mouse-right' | 'keyboard';
+      mode: 'mouse-left' | 'mouse-right' | 'keyboard' | 'sequence';
       cps: number;
       keys: string;
       hotkeyVk: number;
+      repeatCount?: number;
+      steps?: Array<{ type: 'key' | 'mouse-left' | 'mouse-right' | 'delay'; value: string | number }>;
     }) => Promise<{ ok: boolean; message: string; running: boolean }>;
     stopMacro: () => Promise<{ ok: boolean; running: boolean; message: string }>;
     scanDeletedMedia: () => Promise<
       Array<{ id: string; name: string; path: string; sizeMB: number; ext: string; modifiedAt: string }>
     >;
     recoverMedia: (filePaths: string[]) => Promise<{ ok: boolean; message: string; restored: number }>;
-    scanErrors: () => Promise<Array<{ time: string; app: string; code: string; summary: string }>>;
+    scanErrors: () => Promise<
+      Array<{
+        time: string;
+        app: string;
+        code: string;
+        summary: string;
+        suggestedFix?: 'vcredist' | 'sfc' | 'network-winsock' | 'shader-temp';
+        fixLabel?: string;
+      }>
+    >;
     runRepair: (
       repairId: 'vcredist' | 'sfc' | 'network-winsock' | 'shader-temp'
     ) => Promise<{ ok: boolean; message: string }>;

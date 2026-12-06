@@ -82,16 +82,55 @@ export function getMacroStatus(): { running: boolean } {
   return { running: macroRunning };
 }
 
+export interface MacroStep {
+  type: 'key' | 'mouse-left' | 'mouse-right' | 'delay';
+  value: string | number;
+}
+
 export async function startMacroEngine(opts: {
-  mode: 'mouse-left' | 'mouse-right' | 'keyboard';
+  mode: 'mouse-left' | 'mouse-right' | 'keyboard' | 'sequence';
   cps: number;
   keys: string;
-  hotkeyVk: number; // e.g. 0x77 (F8), 0x78 (F9)
+  hotkeyVk: number;
+  repeatCount?: number;
+  steps?: MacroStep[];
 }): Promise<{ ok: boolean; message: string; running: boolean }> {
   stopMacroEngine();
   const delayMs = Math.max(15, Math.round(1000 / Math.max(1, Math.min(50, opts.cps || 10))));
   const safeKeys = (opts.keys || 'W').replace(/[^a-zA-Z0-9,\s]/g, '').trim() || 'W';
   const vk = opts.hotkeyVk || 0x77;
+  const repeatCount = Math.max(0, Math.min(999, Number(opts.repeatCount || 0)));
+
+  const vkMap: Record<string, number> = {
+    SPACE: 0x20,
+    ENTER: 0x0d,
+    TAB: 0x09,
+    ESC: 0x1b,
+    SHIFT: 0x10,
+    CTRL: 0x11,
+    ALT: 0x12,
+  };
+
+  let seqLines = '';
+  if (opts.mode === 'sequence' && Array.isArray(opts.steps) && opts.steps.length > 0) {
+    seqLines = opts.steps
+      .map((s) => {
+        if (s.type === 'mouse-left') {
+          return `[BehvioMacro]::mouse_event(0x02, 0, 0, 0, 0); Start-Sleep -Milliseconds 12; [BehvioMacro]::mouse_event(0x04, 0, 0, 0, 0)`;
+        }
+        if (s.type === 'mouse-right') {
+          return `[BehvioMacro]::mouse_event(0x08, 0, 0, 0, 0); Start-Sleep -Milliseconds 12; [BehvioMacro]::mouse_event(0x10, 0, 0, 0, 0)`;
+        }
+        if (s.type === 'delay') {
+          const ms = Math.max(10, Math.min(10000, Number(s.value) || 50));
+          return `Start-Sleep -Milliseconds ${ms}`;
+        }
+        const k = String(s.value || 'W').trim().toUpperCase();
+        const code = vkMap[k] || (k.length > 0 ? k.charCodeAt(0) : 0x57);
+        return `[BehvioMacro]::keybd_event(${code}, 0, 0, 0); Start-Sleep -Milliseconds 18; [BehvioMacro]::keybd_event(${code}, 0, 2, 0)`;
+      })
+      .join('\n          ');
+  }
 
   const psScript = `
     Add-Type -TypeDefinition @"
@@ -105,18 +144,30 @@ export async function startMacroEngine(opts: {
 "@
     $active = $false
     $wasDown = $false
+    $runsLeft = 0
     $keys = '${safeKeys}'.Split(',') | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ }
     while ($true) {
       $down = ([BehvioMacro]::GetAsyncKeyState(${vk}) -band 0x8000) -ne 0
-      if ($down -and -not $wasDown) { $active = -not $active }
+      if ($down -and -not $wasDown) {
+        if (${repeatCount} -gt 0) {
+          $active = $true
+          $runsLeft = ${repeatCount}
+        } else {
+          $active = -not $active
+        }
+      }
       $wasDown = $down
       if ($active) {
-        if ('${opts.mode}' -eq 'mouse-left') {
+        if ('${opts.mode}' -eq 'sequence') {
+          ${seqLines || 'Start-Sleep -Milliseconds 50'}
+        } elseif ('${opts.mode}' -eq 'mouse-left') {
           [BehvioMacro]::mouse_event(0x02, 0, 0, 0, 0)
           [BehvioMacro]::mouse_event(0x04, 0, 0, 0, 0)
+          Start-Sleep -Milliseconds ${delayMs}
         } elseif ('${opts.mode}' -eq 'mouse-right') {
           [BehvioMacro]::mouse_event(0x08, 0, 0, 0, 0)
           [BehvioMacro]::mouse_event(0x10, 0, 0, 0, 0)
+          Start-Sleep -Milliseconds ${delayMs}
         } else {
           foreach ($k in $keys) {
             $code = [byte][char]$k[0]
@@ -124,10 +175,14 @@ export async function startMacroEngine(opts: {
             Start-Sleep -Milliseconds 15
             [BehvioMacro]::keybd_event($code, 0, 2, 0)
           }
+          Start-Sleep -Milliseconds ${delayMs}
         }
-        Start-Sleep -Milliseconds ${delayMs}
+        if (${repeatCount} -gt 0) {
+          $runsLeft--
+          if ($runsLeft -le 0) { $active = $false }
+        }
       } else {
-        Start-Sleep -Milliseconds 60
+        Start-Sleep -Milliseconds 50
       }
     }
   `;
@@ -247,7 +302,14 @@ export async function recoverMediaFiles(
 
 // 4. Game & System Error Fixer
 export async function scanSystemErrors(): Promise<
-  Array<{ time: string; app: string; code: string; summary: string }>
+  Array<{
+    time: string;
+    app: string;
+    code: string;
+    summary: string;
+    suggestedFix: 'vcredist' | 'sfc' | 'network-winsock' | 'shader-temp';
+    fixLabel: string;
+  }>
 > {
   const ps = `
     $evts = Get-WinEvent -FilterHashtable @{ LogName='Application'; Level=2 } -MaxEvents 15 -ErrorAction SilentlyContinue
@@ -267,7 +329,24 @@ export async function scanSystemErrors(): Promise<
   const raw = await runPowerShellUtf8(ps, 10000);
   try {
     const parsed = JSON.parse(raw || '[]');
-    return Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+    const arr: Array<{ time: string; app: string; code: string; summary: string }> = Array.isArray(parsed)
+      ? parsed
+      : parsed
+      ? [parsed]
+      : [];
+    return arr.map((item) => {
+      const hay = `${item.app} ${item.summary}`.toLowerCase();
+      if (/vcruntime|msvcp|ucrtbase|c\+\+|redist/i.test(hay)) {
+        return { ...item, suggestedFix: 'vcredist', fixLabel: 'VC++ Onar' };
+      }
+      if (/d3d|dxgi|nvlddmkm|shader|vulkan|opengl|gpu|display/i.test(hay)) {
+        return { ...item, suggestedFix: 'shader-temp', fixLabel: 'Shader & DX Onar' };
+      }
+      if (/winsock|tcp|dns|network|socket|http/i.test(hay)) {
+        return { ...item, suggestedFix: 'network-winsock', fixLabel: 'Ağ Yığınını Onar' };
+      }
+      return { ...item, suggestedFix: 'sfc', fixLabel: 'Sistem Onar (SFC)' };
+    });
   } catch {
     return [];
   }

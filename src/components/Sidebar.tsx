@@ -6,6 +6,7 @@ import {
   Gamepad2,
   Layers,
   MonitorPlay,
+  Gauge,
   Sparkles,
   Wrench,
   FileCode2,
@@ -48,6 +49,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'games', label: t.nav.games, icon: Gamepad2 },
     { id: 'upscaler', label: t.nav.upscaler, icon: Layers },
     { id: 'framegen', label: t.nav.framegen, icon: MonitorPlay },
+    {
+      id: 'osd',
+      label: tx(lang, {
+        tr: 'Canlı OSD (FPS)',
+        en: 'Live OSD (FPS)',
+        de: 'Live-OSD (FPS)',
+        es: 'OSD en Vivo (FPS)',
+        ru: 'Живой OSD (FPS)',
+      }),
+      icon: Gauge,
+    },
     {
       id: 'wallpaper',
       label: tx(lang, {

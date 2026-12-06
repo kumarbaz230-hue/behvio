@@ -31,10 +31,19 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
 
   // Macro
   const [macroRunning, setMacroRunning] = useState(false);
-  const [macroMode, setMacroMode] = useState<'mouse-left' | 'mouse-right' | 'keyboard'>('mouse-left');
+  const [macroMode, setMacroMode] = useState<'mouse-left' | 'mouse-right' | 'keyboard' | 'sequence'>('sequence');
   const [macroCps, setMacroCps] = useState(12);
   const [macroKeys, setMacroKeys] = useState('W, Space');
   const [macroHotkey, setMacroHotkey] = useState(0x77); // F8
+  const [macroRepeat, setMacroRepeat] = useState(0); // 0 = infinite toggle
+  const [macroSteps, setMacroSteps] = useState<
+    Array<{ type: 'key' | 'mouse-left' | 'mouse-right' | 'delay'; value: string | number }>
+  >([
+    { type: 'mouse-left', value: '' },
+    { type: 'delay', value: 45 },
+    { type: 'key', value: 'R' },
+    { type: 'delay', value: 120 },
+  ]);
 
   // Recovery
   const [mediaItems, setMediaItems] = useState<
@@ -45,14 +54,17 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
 
   // Error Fixer
   const [errors, setErrors] = useState<
-    Array<{ time: string; app: string; code: string; summary: string }>
+    Array<{
+      time: string;
+      app: string;
+      code: string;
+      summary: string;
+      suggestedFix?: 'vcredist' | 'sfc' | 'network-winsock' | 'shader-temp';
+      fixLabel?: string;
+    }>
   >([]);
   const [scanningErr, setScanningErr] = useState(false);
   const [repairBusy, setRepairBusy] = useState<string | null>(null);
-
-  // Remote Desktop
-  const [remoteId, setRemoteId] = useState('');
-  const [remoteBusy, setRemoteBusy] = useState(false);
 
   useEffect(() => {
     window.behvio.toolbox.getAdBlockStatus().then((s) => {
@@ -80,6 +92,8 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
       cps: macroCps,
       keys: macroKeys,
       hotkeyVk: macroHotkey,
+      repeatCount: macroRepeat,
+      steps: macroSteps,
     });
     setMacroRunning(res.running);
     onNotify(res.message, res.ok ? 'success' : 'error');
@@ -134,13 +148,20 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
     }
   };
 
-  const handleLaunchRemote = async () => {
-    setRemoteBusy(true);
+  const handleRepairAll = async () => {
+    setRepairBusy('ALL');
     try {
-      const res = await window.behvio.toolbox.launchRemote(remoteId);
-      onNotify(res.message, res.ok ? 'success' : 'error');
+      const uniqueFixes = Array.from(
+        new Set(errors.map((e) => e.suggestedFix || 'shader-temp'))
+      ) as Array<'vcredist' | 'sfc' | 'network-winsock' | 'shader-temp'>;
+      const toRun: Array<'vcredist' | 'sfc' | 'network-winsock' | 'shader-temp'> =
+        uniqueFixes.length > 0 ? uniqueFixes : ['shader-temp', 'vcredist', 'network-winsock'];
+      for (const fix of toRun) {
+        const res = await window.behvio.toolbox.runRepair(fix);
+        onNotify(res.message, res.ok ? 'success' : 'error');
+      }
     } finally {
-      setRemoteBusy(false);
+      setRepairBusy(null);
     }
   };
 
@@ -219,32 +240,75 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
         </div>
       )}
 
-      {/* 2. Macro */}
+      {/* 2. Pro Macro Studio */}
       {subTab === 'macro' && (
         <div className="glass-card rounded-2xl p-6 space-y-4">
-          <h2 className="text-base font-black text-white">Klavye & Fare Makro Stüdyosu</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-black text-white">Pro Klavye & Fare Makro Stüdyosu</h2>
+              <p className="text-xs text-slate-400">
+                Adım adım özel tuş/tıklama/bekleme zinciri kur, tekrar sayısını seç ve oyun içinde kısayolla tetikle.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                onClick={() => {
+                  setMacroMode('sequence');
+                  setMacroSteps([
+                    { type: 'mouse-left', value: '' },
+                    { type: 'delay', value: 35 },
+                    { type: 'mouse-left', value: '' },
+                    { type: 'delay', value: 60 },
+                  ]);
+                }}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 cursor-pointer"
+              >
+                Hızlı Çift Tık
+              </button>
+              <button
+                onClick={() => {
+                  setMacroMode('sequence');
+                  setMacroSteps([
+                    { type: 'key', value: 'SPACE' },
+                    { type: 'delay', value: 80 },
+                    { type: 'key', value: 'E' },
+                    { type: 'delay', value: 120 },
+                  ]);
+                }}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/[0.06] hover:bg-white/[0.12] text-slate-200 cursor-pointer"
+              >
+                Oto-Zıpla + E
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="text-[11px] font-semibold text-slate-400 block mb-1">Mod</label>
+              <label className="text-[11px] font-semibold text-slate-400 block mb-1">Makro Modu</label>
               <select
                 value={macroMode}
-                onChange={(e) => setMacroMode(e.target.value as 'mouse-left' | 'mouse-right' | 'keyboard')}
+                onChange={(e) =>
+                  setMacroMode(e.target.value as 'mouse-left' | 'mouse-right' | 'keyboard' | 'sequence')
+                }
                 className="w-full px-3 py-2 rounded-xl text-xs bg-[#0a0e18] border border-white/10 text-white"
               >
+                <option value="sequence">Özel Adım Zinciri (Combo Makro)</option>
                 <option value="mouse-left">Fare Sol Tık (Auto-Clicker)</option>
                 <option value="mouse-right">Fare Sağ Tık (Auto-Clicker)</option>
-                <option value="keyboard">Klavye Tuş Makrosu</option>
+                <option value="keyboard">Basit Klavye Tuş Tekrarı</option>
               </select>
             </div>
             <div>
-              <label className="text-[11px] font-semibold text-slate-400 block mb-1">Hız (CPS: {macroCps})</label>
+              <label className="text-[11px] font-semibold text-slate-400 block mb-1">
+                Tekrar Sayısı (0 = Sürekli Döngü)
+              </label>
               <input
-                type="range"
-                min={1}
-                max={40}
-                value={macroCps}
-                onChange={(e) => setMacroCps(Number(e.target.value))}
-                className="w-full accent-amber-400"
+                type="number"
+                min={0}
+                max={999}
+                value={macroRepeat}
+                onChange={(e) => setMacroRepeat(Math.max(0, Number(e.target.value) || 0))}
+                className="w-full px-3 py-2 rounded-xl text-xs bg-[#0a0e18] border border-white/10 text-white"
               />
             </div>
             <div>
@@ -254,25 +318,115 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
                 onChange={(e) => setMacroHotkey(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl text-xs bg-[#0a0e18] border border-white/10 text-white"
               >
+                <option value={0x75}>F6</option>
+                <option value={0x76}>F7</option>
                 <option value={0x77}>F8</option>
                 <option value={0x78}>F9</option>
                 <option value={0x79}>F10</option>
               </select>
             </div>
           </div>
-          {macroMode === 'keyboard' && (
-            <div>
-              <label className="text-[11px] font-semibold text-slate-400 block mb-1">
-                Tuş Dizisi (Virgülle ayır: örn. W, E, R)
-              </label>
-              <input
-                type="text"
-                value={macroKeys}
-                onChange={(e) => setMacroKeys(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl text-xs bg-[#0a0e18] border border-white/10 text-white"
-              />
+
+          {macroMode === 'sequence' ? (
+            <div className="space-y-2.5 bg-black/30 border border-white/[0.08] rounded-xl p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-amber-300">Makro Adımları ({macroSteps.length})</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    onClick={() => setMacroSteps((s) => [...s, { type: 'key', value: 'E' }])}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 cursor-pointer"
+                  >
+                    + Tuş
+                  </button>
+                  <button
+                    onClick={() => setMacroSteps((s) => [...s, { type: 'mouse-left', value: '' }])}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-500/20 border border-violet-400/40 text-violet-200 cursor-pointer"
+                  >
+                    + Sol Tık
+                  </button>
+                  <button
+                    onClick={() => setMacroSteps((s) => [...s, { type: 'mouse-right', value: '' }])}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-500/20 border border-violet-400/40 text-violet-200 cursor-pointer"
+                  >
+                    + Sağ Tık
+                  </button>
+                  <button
+                    onClick={() => setMacroSteps((s) => [...s, { type: 'delay', value: 50 }])}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 border border-amber-400/40 text-amber-200 cursor-pointer"
+                  >
+                    + Bekle (ms)
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                {macroSteps.map((st, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.04] border border-white/[0.06] text-xs"
+                  >
+                    <span className="text-slate-400 font-mono w-6">#{idx + 1}</span>
+                    <span className="font-bold text-white flex-1">
+                      {st.type === 'mouse-left'
+                        ? 'Fare Sol Tık'
+                        : st.type === 'mouse-right'
+                        ? 'Fare Sağ Tık'
+                        : st.type === 'delay'
+                        ? 'Bekle (ms)'
+                        : 'Tuşa Bas'}
+                    </span>
+                    {(st.type === 'key' || st.type === 'delay') && (
+                      <input
+                        type={st.type === 'delay' ? 'number' : 'text'}
+                        value={st.value}
+                        onChange={(e) => {
+                          const val = st.type === 'delay' ? Number(e.target.value) : e.target.value;
+                          setMacroSteps((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, value: val } : item))
+                          );
+                        }}
+                        className="w-24 px-2 py-1 rounded bg-[#0a0e18] border border-white/10 text-white text-xs"
+                      />
+                    )}
+                    <button
+                      onClick={() => setMacroSteps((prev) => prev.filter((_, i) => i !== idx))}
+                      className="px-2 py-1 rounded text-[11px] font-bold text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                    >
+                      Sil
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-[11px] font-semibold text-slate-400 block mb-1">Hız (CPS: {macroCps})</label>
+                <input
+                  type="range"
+                  min={1}
+                  max={40}
+                  value={macroCps}
+                  onChange={(e) => setMacroCps(Number(e.target.value))}
+                  className="w-full accent-amber-400"
+                />
+              </div>
+              {macroMode === 'keyboard' && (
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-400 block mb-1">
+                    Tuş Dizisi (Virgülle ayır: örn. W, E, R)
+                  </label>
+                  <input
+                    type="text"
+                    value={macroKeys}
+                    onChange={(e) => setMacroKeys(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-[#0a0e18] border border-white/10 text-white"
+                  />
+                </div>
+              )}
             </div>
           )}
+
           <div className="flex gap-2">
             {!macroRunning ? (
               <button
@@ -356,13 +510,22 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
                 Açılmayan oyunlar ve çökme hataları için eksik VC++, DirectX önbelleği ve Windows dosyalarını onarır.
               </p>
             </div>
-            <button
-              onClick={handleScanErrors}
-              disabled={scanningErr}
-              className="px-4 py-2 rounded-xl text-xs font-black bg-white/10 hover:bg-white/15 text-white cursor-pointer"
-            >
-              {scanningErr ? 'Taranıyor...' : 'Son Hataları Tara'}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={handleScanErrors}
+                disabled={scanningErr}
+                className="px-4 py-2 rounded-xl text-xs font-black bg-white/10 hover:bg-white/15 text-white cursor-pointer"
+              >
+                {scanningErr ? 'Taranıyor...' : 'Son Hataları Tara'}
+              </button>
+              <button
+                onClick={handleRepairAll}
+                disabled={repairBusy !== null}
+                className="px-4 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-50"
+              >
+                {repairBusy === 'ALL' ? 'Tüm Hatalar Onarılıyor...' : 'Tüm Hataları Otomatik Onar'}
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {(
@@ -384,13 +547,25 @@ export const ToolboxHub: React.FC<ToolboxHubProps> = ({ onNotify }) => {
             ))}
           </div>
           {errors.length > 0 && (
-            <div className="max-h-56 overflow-y-auto space-y-1.5 pt-2">
+            <div className="max-h-60 overflow-y-auto space-y-1.5 pt-2">
               {errors.map((e, i) => (
-                <div key={i} className="p-2.5 rounded-xl bg-black/30 border border-rose-500/20 text-[11px]">
-                  <div className="font-bold text-rose-300">
-                    {e.time} • {e.app} ({e.code})
+                <div
+                  key={i}
+                  className="p-2.5 rounded-xl bg-black/30 border border-rose-500/20 text-[11px] flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-rose-300">
+                      {e.time} • {e.app} ({e.code})
+                    </div>
+                    <div className="text-slate-400 truncate">{e.summary}</div>
                   </div>
-                  <div className="text-slate-400 truncate">{e.summary}</div>
+                  <button
+                    onClick={() => handleRepair(e.suggestedFix || 'sfc')}
+                    disabled={repairBusy !== null}
+                    className="shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-black bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-50"
+                  >
+                    {e.fixLabel || 'Onar'}
+                  </button>
                 </div>
               ))}
             </div>

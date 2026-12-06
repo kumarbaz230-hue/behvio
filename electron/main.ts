@@ -1,4 +1,18 @@
-﻿import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, shell, Tray } from 'electron';
+﻿import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  Notification,
+  session,
+  shell,
+  Tray,
+} from 'electron';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -122,6 +136,7 @@ if (!app.isPackaged) {
 
 let mainWindow: BrowserWindow | null = null;
 let appTray: Tray | null = null;
+let isQuitting = false;
 let cachedGames: InstalledGame[] = [];
 
 function createWindow() {
@@ -176,6 +191,13 @@ function safeSendToMain(channel: string, ...args: unknown[]) {
     safeSendToMain('framegen:metrics', metrics);
   });
 
+  mainWindow.on('close', (e) => {
+    if (!isQuitting && getWallpaperState().active) {
+      e.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
     stopHudOverlay();
@@ -214,8 +236,10 @@ function safeSendToMain(channel: string, ...args: unknown[]) {
         {
           label: 'Çıkış',
           click: () => {
+            isQuitting = true;
             stopHudOverlay();
             stopWallpaper();
+            stopRemoteInput();
             app.quit();
           },
         },
@@ -258,7 +282,26 @@ function sendUpdaterStatus(payload: {
   downloadUrl?: string;
   percent?: number;
 }) {
-  mainWindow?.webContents.send('updater:status', payload);
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send('updater:status', payload);
+  }
+  if (payload.state === 'available' && Notification.isSupported()) {
+    try {
+      const n = new Notification({
+        title: `Behvio Yeni Güncelleme Hazır (v${payload.version || ''})`,
+        body: 'Yeni özellikler ve düzeltmeler mevcut. Güncellemek için Behvio’yu aç.',
+      });
+      n.on('click', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      });
+      n.show();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 async function checkGithubReleaseUpdate(): Promise<{
@@ -422,10 +465,17 @@ async function downloadAndLaunchUpdate(
       { detached: true, stdio: 'ignore', windowsHide: true }
     ).unref();
     setTimeout(() => {
+      isQuitting = true;
       setFrameGenMetricsListener(() => {});
       mainWindow = null;
       try {
         stopHudOverlay();
+      } catch {}
+      try {
+        stopWallpaper();
+      } catch {}
+      try {
+        stopRemoteInput();
       } catch {}
       try {
         shutdownOptimizer();
@@ -443,10 +493,22 @@ async function downloadAndLaunchUpdate(
 function setupAutoUpdater() {
   setTimeout(() => {
     checkGithubReleaseUpdate().catch(() => {});
-  }, 3000);
+  }, 2500);
+  setInterval(() => {
+    checkGithubReleaseUpdate().catch(() => {});
+  }, 1000 * 60 * 30);
 }
 
 app.whenReady().then(() => {
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    desktopCapturer
+      .getSources({ types: ['screen'] })
+      .then((sources) => {
+        if (sources[0]) callback({ video: sources[0] });
+        else callback({});
+      })
+      .catch(() => callback({}));
+  });
   createWindow();
   setupAutoUpdater();
   globalShortcut.register('CommandOrControl+Alt+S', () => {
