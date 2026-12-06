@@ -56,12 +56,14 @@ function ensureInputProcess(): ChildProcess | null {
       using System;
       using System.Runtime.InteropServices;
       public class BehvioRemoteInput {
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
         [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
         [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, int dwData, int dwExtraInfo);
         [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, int dwExtraInfo);
       }
 "@
+    [BehvioRemoteInput]::SetProcessDPIAware() | Out-Null
     while ($true) {
       $line = [Console]::In.ReadLine()
       if ($null -eq $line) { break }
@@ -76,21 +78,30 @@ function ensureInputProcess(): ChildProcess | null {
           $x = [int]($nx * $sw)
           $y = [int]($ny * $sh)
           [BehvioRemoteInput]::SetCursorPos($x, $y) | Out-Null
-        } elseif ($cmd -eq 'MD') {
+        } elseif ($cmd -eq 'MD' -or $cmd -eq 'MU') {
           $btn = $parts[1]
-          [BehvioRemoteInput]::mouse_event($(if ($btn -eq '2') { 0x08 } else { 0x02 }), 0, 0, 0, 0)
-        } elseif ($cmd -eq 'MU') {
-          $btn = $parts[1]
-          [BehvioRemoteInput]::mouse_event($(if ($btn -eq '2') { 0x10 } else { 0x04 }), 0, 0, 0, 0)
+          if ($parts.Length -ge 4) {
+            $nx = [double]::Parse($parts[2], [System.Globalization.CultureInfo]::InvariantCulture)
+            $ny = [double]::Parse($parts[3], [System.Globalization.CultureInfo]::InvariantCulture)
+            [BehvioRemoteInput]::SetCursorPos([int]($nx * $sw), [int]($ny * $sh)) | Out-Null
+          }
+          if ($cmd -eq 'MD') {
+            $flag = if ($btn -eq '2') { 0x08 } elseif ($btn -eq '1') { 0x20 } else { 0x02 }
+          } else {
+            $flag = if ($btn -eq '2') { 0x10 } elseif ($btn -eq '1') { 0x40 } else { 0x04 }
+          }
+          [BehvioRemoteInput]::mouse_event([uint32]$flag, 0, 0, 0, 0)
         } elseif ($cmd -eq 'W') {
           $delta = [int]$parts[1]
           [BehvioRemoteInput]::mouse_event(0x0800, 0, 0, $delta, 0)
         } elseif ($cmd -eq 'KD') {
           $vk = [byte][int]$parts[1]
-          [BehvioRemoteInput]::keybd_event($vk, 0, 0, 0)
+          $ext = if (@(33,34,35,36,37,38,39,40,45,46,91,92,93,111,144) -contains [int]$vk) { 1 } else { 0 }
+          [BehvioRemoteInput]::keybd_event($vk, 0, [uint32]$ext, 0)
         } elseif ($cmd -eq 'KU') {
           $vk = [byte][int]$parts[1]
-          [BehvioRemoteInput]::keybd_event($vk, 0, 2, 0)
+          $ext = if (@(33,34,35,36,37,38,39,40,45,46,91,92,93,111,144) -contains [int]$vk) { 1 } else { 0 }
+          [BehvioRemoteInput]::keybd_event($vk, 0, [uint32](2 -bor $ext), 0)
         }
       } catch {}
     }

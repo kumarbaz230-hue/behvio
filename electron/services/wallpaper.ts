@@ -534,7 +534,10 @@ export async function searchWallhaven(
     const q = encodeURIComponent(query.trim() || 'Ataturk');
     const res = await net.fetch(
       `https://wallhaven.cc/api/v1/search?q=${q}&purity=100&sorting=${sorting}&page=${page}`,
-      { headers: { 'User-Agent': 'BehvioStudio/1.4' } }
+      {
+        headers: { 'User-Agent': 'BehvioStudio/1.5' },
+        signal: AbortSignal.timeout(3500),
+      }
     );
     if (!res.ok) return { ok: false, items: [] };
     const json = (await res.json()) as {
@@ -559,15 +562,122 @@ export async function searchWallhaven(
 }
 
 export async function searchRedditWallpapers(
-  topic = 'Ataturk'
+  topic = 'Ataturk',
+  page = 1
 ): Promise<{
   ok: boolean;
   items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
 }> {
+  const cleanTopic = topic.trim() || 'Ataturk';
+  const safePage = Math.max(1, Math.floor(Number(page) || 1));
+  const offset = (safePage - 1) * 24;
+  const collected: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }> = [];
+
   try {
-    const q = encodeURIComponent(topic.trim() || 'Ataturk');
-    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrnamespace=6&gsrlimit=36&prop=imageinfo&iiprop=url|size&iiurlwidth=640&format=json`;
-    const res = await net.fetch(url, { headers: { 'User-Agent': 'BehvioStudio/1.4 (contact@behvio.app)' } });
+    const q = encodeURIComponent(cleanTopic);
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${q}&gsrnamespace=6&gsrlimit=24&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=640&format=json`;
+    const res = await net.fetch(url, {
+      headers: { 'User-Agent': 'BehvioStudio/1.5 (contact@behvio.app)' },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              pageid: number;
+              title?: string;
+              imageinfo?: Array<{
+                url?: string;
+                thumburl?: string;
+                width?: number;
+                height?: number;
+                mime?: string;
+              }>;
+            }
+          >;
+        };
+      };
+      const pages = Object.values(json.query?.pages || {});
+      for (const p of pages) {
+        const info = p.imageinfo?.[0];
+        if (!info?.url) continue;
+        const isImg = /^image\/(jpeg|png|webp)$/i.test(info.mime || '') || /\.(jpg|jpeg|png|webp)(\?|$)/i.test(info.url);
+        if (!isImg) continue;
+        if ((info.width || 0) < 600 || (info.height || 0) < 400) continue;
+        collected.push({
+          id: `wm_${p.pageid}`,
+          title: (p.title || 'HD Wallpaper').replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '').slice(0, 48),
+          thumbUrl: info.thumburl || info.url,
+          fullUrl: info.url,
+          resolution: `${info.width}x${info.height}`,
+        });
+      }
+    }
+  } catch {
+    // continue to secondary source if needed
+  }
+
+  // Secondary high-res 4K source (NASA Image API — fast & never ISP-blocked)
+  if (collected.length < 12) {
+    try {
+      const nRes = await net.fetch(
+        `https://images-api.nasa.gov/search?q=${encodeURIComponent(cleanTopic)}&media_type=image&page=${safePage}`,
+        {
+          headers: { 'User-Agent': 'BehvioStudio/1.5' },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (nRes.ok) {
+        const nJson = (await nRes.json()) as {
+          collection?: {
+            items?: Array<{
+              data?: Array<{ nasa_id?: string; title?: string }>;
+              links?: Array<{ href?: string; rel?: string }>;
+            }>;
+          };
+        };
+        const nItems = (nJson.collection?.items || []).slice(0, 16);
+        for (const it of nItems) {
+          const d = it.data?.[0];
+          const link = it.links?.find((l) => l.href && /\.(jpg|jpeg|png)$/i.test(l.href));
+          if (!d?.nasa_id || !link?.href) continue;
+          const origUrl = link.href.replace(/~thumb\.jpg$/i, '~large.jpg');
+          collected.push({
+            id: `nasa_${d.nasa_id}`,
+            title: (d.title || cleanTopic).slice(0, 48),
+            thumbUrl: link.href,
+            fullUrl: origUrl,
+            resolution: '4K HD',
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return { ok: collected.length > 0, items: collected };
+}
+
+export async function searchOnlineLiveVideos(
+  query = 'Space',
+  page = 1
+): Promise<{
+  ok: boolean;
+  items: Array<{ id: string; title: string; thumbUrl: string; videoUrl: string; resolution: string }>;
+}> {
+  try {
+    const cleanQ = query.trim() || 'Space';
+    const safePage = Math.max(1, Math.floor(Number(page) || 1));
+    const offset = (safePage - 1) * 24;
+    const gsr = encodeURIComponent(`filetype:video ${cleanQ}`);
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${gsr}&gsrnamespace=6&gsrlimit=24&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=640&format=json`;
+    const res = await net.fetch(url, {
+      headers: { 'User-Agent': 'BehvioStudio/1.5 (contact@behvio.app)' },
+      signal: AbortSignal.timeout(7000),
+    });
     if (!res.ok) return { ok: false, items: [] };
     const json = (await res.json()) as {
       query?: {
@@ -581,6 +691,7 @@ export async function searchRedditWallpapers(
               thumburl?: string;
               width?: number;
               height?: number;
+              mime?: string;
             }>;
           }
         >;
@@ -590,20 +701,238 @@ export async function searchRedditWallpapers(
     const items = pages
       .map((p) => {
         const info = p.imageinfo?.[0];
-        if (!info?.url || !/\.(jpg|jpeg|png|webp)(\?|$)/i.test(info.url)) return null;
-        if ((info.width || 0) < 800 || (info.height || 0) < 500) return null;
+        if (!info?.url) return null;
+        const isVid = /^video\/(webm|mp4)/i.test(info.mime || '') || /\.(webm|mp4)(\?|$)/i.test(info.url);
+        if (!isVid) return null;
         return {
-          id: String(p.pageid),
-          title: (p.title || 'HD Wallpaper').replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '').slice(0, 48),
-          thumbUrl: info.thumburl || info.url,
-          fullUrl: info.url,
-          resolution: `${info.width}x${info.height}`,
+          id: `livevid_${p.pageid}`,
+          title: (p.title || 'Canlı Video').replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, '').slice(0, 48),
+          thumbUrl: info.thumburl || '',
+          videoUrl: info.url,
+          resolution: info.width && info.height ? `${info.width}x${info.height}` : 'HD Video',
         };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
     return { ok: true, items };
   } catch {
     return { ok: false, items: [] };
+  }
+}
+
+export async function applyRemoteVideoWallpaper(
+  videoUrl: string,
+  title: string,
+  targetDisplayId: number | 'all' = 'all'
+): Promise<{ ok: boolean; message: string; state: WallpaperState }> {
+  try {
+    const safeName = title.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40) || 'live';
+    const extMatch = videoUrl.match(/\.(webm|mp4|ogv|gif)(\?|$)/i);
+    const ext = extMatch ? extMatch[1].toLowerCase() : 'webm';
+    const hash = Math.abs(
+      videoUrl.split('').reduce((acc, ch) => ((acc << 5) - acc + ch.charCodeAt(0)) | 0, 0)
+    ).toString(36);
+    const cacheDir = getCacheDir('wallpapers', 'online_videos');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const localFile = path.join(cacheDir, `${safeName}_${hash}.${ext}`);
+
+    if (!fs.existsSync(localFile) || fs.statSync(localFile).size < 1024) {
+      const res = await net.fetch(videoUrl, {
+        headers: { 'User-Agent': 'BehvioStudio/1.5 (contact@behvio.app)' },
+      });
+      if (!res.ok) throw new Error(`Video indirilemedi (HTTP ${res.status})`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.writeFileSync(localFile, buf);
+    }
+
+    const kind: 'video' | 'gif' = ext === 'gif' ? 'gif' : 'video';
+    await launchWallpaperWindow(title, localFile, kind, targetDisplayId);
+    return { ok: true, message: `${title} canlı video duvar kağıdı olarak uygulandı!`, state: getWallpaperState() };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `Canlı video uygulanamadı: ${err instanceof Error ? err.message : String(err)}`,
+      state: getWallpaperState(),
+    };
+  }
+}
+
+function ensureShaderHtml(shaderId: string): string {
+  const safeId = shaderId.replace(/[^a-z0-9_-]/gi, '') || 'galaxy';
+  const shaderPath = getCacheDir('wallpapers', `behvio_shader_${safeId}.html`);
+  fs.mkdirSync(path.dirname(shaderPath), { recursive: true });
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body, canvas { margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden; background: #03050a; display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const mode = ${JSON.stringify(safeId)};
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0, paused = false, t = 0;
+function resize() { W = canvas.width = window.innerWidth; H = canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize);
+resize();
+window.__behvioPause = (p) => { paused = Boolean(p); };
+window.__behvioSetMuted = () => {};
+
+const pts = Array.from({ length: 180 }, () => ({
+  x: Math.random(), y: Math.random(), z: Math.random() * 1.5 + 0.3,
+  vx: (Math.random() - 0.5) * 0.002, vy: (Math.random() - 0.5) * 0.002,
+  s: Math.random() * 2.5 + 0.8, h: Math.random() * 360
+}));
+const cols = Array.from({ length: 120 }, () => Math.random() * -80);
+
+function draw() {
+  if (!paused) {
+    t += 0.016;
+    if (mode === 'matrix') {
+      ctx.fillStyle = 'rgba(2, 8, 5, 0.14)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#10f58c';
+      ctx.font = 'bold 16px monospace';
+      const step = Math.max(14, Math.floor(W / cols.length));
+      for (let i = 0; i < cols.length; i++) {
+        const ch = String.fromCharCode(0x30A0 + Math.floor(Math.random() * 96));
+        ctx.fillText(ch, i * step, cols[i] * 18);
+        if (cols[i] * 18 > H && Math.random() > 0.96) cols[i] = 0;
+        cols[i] += 0.75;
+      }
+    } else if (mode === 'synthwave' || mode === 'cybergrid') {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, mode === 'cybergrid' ? '#04081a' : '#120326');
+      g.addColorStop(0.55, mode === 'cybergrid' ? '#071d3a' : '#3b0b59');
+      g.addColorStop(1, '#05020b');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      const hy = H * 0.54;
+      if (mode === 'synthwave') {
+        const sun = ctx.createRadialGradient(W/2, hy - 70, 10, W/2, hy - 70, 160);
+        sun.addColorStop(0, '#fff275'); sun.addColorStop(0.5, '#ff4d8d'); sun.addColorStop(1, 'rgba(255,0,128,0)');
+        ctx.fillStyle = sun; ctx.beginPath(); ctx.arc(W/2, hy - 70, 160, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = mode === 'cybergrid' ? 'rgba(0, 235, 255, 0.45)' : 'rgba(255, 60, 220, 0.48)';
+      ctx.lineWidth = 1.2;
+      for (let i = -14; i <= 14; i++) {
+        ctx.beginPath(); ctx.moveTo(W/2 + i * 40, hy); ctx.lineTo(W/2 + i * 260, H); ctx.stroke();
+      }
+      for (let j = 0; j < 18; j++) {
+        const p = ((j / 18 + t * 0.12) % 1);
+        const y = hy + Math.pow(p, 2.2) * (H - hy);
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+    } else if (mode === 'aurora' || mode === 'plasma' || mode === 'ocean') {
+      ctx.fillStyle = mode === 'ocean' ? '#02101c' : '#040714';
+      ctx.fillRect(0, 0, W, H);
+      const bands = 6;
+      for (let b = 0; b < bands; b++) {
+        ctx.beginPath();
+        const baseY = H * (0.25 + b * 0.11);
+        ctx.moveTo(0, H);
+        for (let x = 0; x <= W; x += 24) {
+          const y = baseY + Math.sin(x * 0.004 + t * (0.7 + b * 0.15) + b) * 70 + Math.cos(x * 0.009 - t * 0.5) * 35;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(W, H);
+        ctx.closePath();
+        const hue = mode === 'ocean' ? (190 + b * 8) : mode === 'plasma' ? ((t * 25 + b * 45) % 360) : (135 + b * 24);
+        ctx.fillStyle = \`hsla(\${hue}, 85%, 52%, 0.16)\`;
+        ctx.fill();
+      }
+    } else if (mode === 'rain') {
+      ctx.fillStyle = 'rgba(5, 10, 22, 0.25)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(110, 210, 255, 0.55)';
+      ctx.lineWidth = 1.4;
+      for (const p of pts) {
+        p.y += 0.018 * p.z;
+        p.x -= 0.002 * p.z;
+        if (p.y > 1) { p.y = 0; p.x = Math.random(); }
+        if (p.x < 0) p.x = 1;
+        ctx.beginPath();
+        ctx.moveTo(p.x * W, p.y * H);
+        ctx.lineTo(p.x * W - 6, p.y * H + 26 * p.z);
+        ctx.stroke();
+      }
+    } else if (mode === 'ember' || mode === 'goldendust') {
+      ctx.fillStyle = mode === 'ember' ? 'rgba(18, 4, 2, 0.2)' : 'rgba(8, 8, 12, 0.2)';
+      ctx.fillRect(0, 0, W, H);
+      for (const p of pts) {
+        p.y -= 0.0025 * p.z;
+        p.x += Math.sin(t + p.h) * 0.0008;
+        if (p.y < -0.05) { p.y = 1.05; p.x = Math.random(); }
+        const r = p.s * 2.2;
+        ctx.fillStyle = mode === 'ember' ? \`rgba(255, \${100 + Math.floor(p.z * 80)}, 20, 0.85)\` : \`rgba(255, 212, 85, 0.8)\`;
+        ctx.beginPath(); ctx.arc(p.x * W, p.y * H, r, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (mode === 'crimsonmoon') {
+      const g = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.42, H * 0.7);
+      g.addColorStop(0, '#450618'); g.addColorStop(0.5, '#14030c'); g.addColorStop(1, '#040206');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      const pulse = 130 + Math.sin(t * 0.8) * 8;
+      const m = ctx.createRadialGradient(W * 0.5, H * 0.42, 10, W * 0.5, H * 0.42, pulse);
+      m.addColorStop(0, '#ff4d6d'); m.addColorStop(0.7, '#990f2b'); m.addColorStop(1, 'rgba(153,15,43,0)');
+      ctx.fillStyle = m; ctx.beginPath(); ctx.arc(W * 0.5, H * 0.42, pulse, 0, Math.PI * 2); ctx.fill();
+      for (const p of pts) {
+        p.x = (p.x + 0.0003 * p.z) % 1;
+        ctx.fillStyle = 'rgba(255, 210, 220, 0.6)';
+        ctx.fillRect(p.x * W, p.y * H, p.s, p.s);
+      }
+    } else {
+      // galaxy & starfield warp
+      ctx.fillStyle = 'rgba(3, 5, 14, 0.28)';
+      ctx.fillRect(0, 0, W, H);
+      const cx = W / 2, cy = H / 2;
+      for (const p of pts) {
+        if (mode === 'starfield') {
+          p.z -= 0.008;
+          if (p.z <= 0.05) { p.x = Math.random(); p.y = Math.random(); p.z = 1.6; }
+          const sx = cx + ((p.x - 0.5) * W) / p.z;
+          const sy = cy + ((p.y - 0.5) * H) / p.z;
+          ctx.fillStyle = '#e0f2fe';
+          ctx.beginPath(); ctx.arc(sx, sy, Math.max(0.8, 2.8 - p.z), 0, Math.PI * 2); ctx.fill();
+        } else {
+          const ang = Math.atan2(p.y - 0.5, p.x - 0.5) + 0.004 * p.z;
+          const rad = Math.hypot(p.x - 0.5, p.y - 0.5);
+          p.x = 0.5 + Math.cos(ang) * rad;
+          p.y = 0.5 + Math.sin(ang) * rad;
+          ctx.fillStyle = \`hsla(\${(p.h + t * 20) % 360}, 90%, 72%, 0.85)\`;
+          ctx.beginPath(); ctx.arc(p.x * W, p.y * H, p.s * 1.3, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>`;
+  fs.writeFileSync(shaderPath, html, 'utf-8');
+  return shaderPath;
+}
+
+export async function applyBuiltinShaderWallpaper(
+  shaderId: string,
+  title: string,
+  targetDisplayId: number | 'all' = 'all'
+): Promise<{ ok: boolean; message: string; state: WallpaperState }> {
+  try {
+    const htmlPath = ensureShaderHtml(shaderId);
+    const fileUrl = `file:///${htmlPath.replace(/\\/g, '/')}`;
+    await launchWallpaperWindow(title, fileUrl, 'web', targetDisplayId);
+    return { ok: true, message: `${title} (60 FPS Canlı GPU Sahnesi) uygulandı!`, state: getWallpaperState() };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `Canlı sahne uygulanamadı: ${err instanceof Error ? err.message : String(err)}`,
+      state: getWallpaperState(),
+    };
   }
 }
 

@@ -57,7 +57,24 @@ function parseMqttPublish(buf: Uint8Array): { topic: string; payload: string } |
   return { topic, payload };
 }
 
-const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+const ICE_SERVERS: RTCIceServer[] = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:global.stun.twilio.com:3478' },
+  {
+    urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443?transport=tcp'],
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+];
+
+// Redundant signaling: connect to several public MQTT brokers at once, publish on all, dedupe on receive.
+// Works as long as at least ONE broker is reachable on both PCs.
+const SIGNAL_BROKERS = [
+  'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt',
+  'wss://test.mosquitto.org:8081/mqtt',
+];
 
 export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }) => {
   const [myId, setMyId] = useState('...');
@@ -70,29 +87,66 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
   const [role, setRole] = useState<'none' | 'host' | 'viewer'>('none');
   const [controlActive, setControlActive] = useState(true);
 
-  const wsRef = useRef<WebSocket | null>(null);
+  const wsListRef = useRef<Map<string, WebSocket>>(new Map());
+  const onlineSetRef = useRef<Set<string>>(new Set());
+  const seenMidRef = useRef<Set<string>>(new Set());
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const loopHostRef = useRef<RTCPeerConnection | null>(null);
   const dcRef = useRef<RTCDataChannel | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const lastMoveRef = useRef(0);
   const myIdRef = useRef('');
   const myPassRef = useRef('');
   const hostEnabledRef = useRef(true);
+  const controlActiveRef = useRef(true);
 
   useEffect(() => {
     hostEnabledRef.current = hostEnabled;
   }, [hostEnabled]);
+  useEffect(() => {
+    controlActiveRef.current = controlActive;
+  }, [controlActive]);
+
+  const signalSend = (toId: string, payload: Record<string, unknown>) => {
+    const mid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const pkt = mqttPublishPacket(`behvio/remote/${toId}`, JSON.stringify({ ...payload, mid }));
+    let sent = 0;
+    for (const ws of wsListRef.current.values()) {
+      if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(pkt);
+          sent++;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return sent;
+  };
+
+  const flushPendingIce = async (pc: RTCPeerConnection) => {
+    const queued = pendingIceRef.current.splice(0);
+    for (const c of queued) {
+      await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+    }
+  };
 
   const cleanupPeer = () => {
     dcRef.current?.close();
     dcRef.current = null;
     pcRef.current?.close();
     pcRef.current = null;
+    loopHostRef.current?.close();
+    loopHostRef.current = null;
+    pendingIceRef.current = [];
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
     window.behvio.remote.stopInput().catch(() => {});
     setConnState('idle');
     setRole('none');
@@ -100,6 +154,86 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
 
   useEffect(() => {
     let alive = true;
+
+    const handleSignal = async (msg: any) => {
+      if (msg.mid) {
+        if (seenMidRef.current.has(msg.mid)) return; // duplicate from another broker
+        seenMidRef.current.add(msg.mid);
+        if (seenMidRef.current.size > 500) {
+          seenMidRef.current = new Set(Array.from(seenMidRef.current).slice(-250));
+        }
+      }
+
+      if (msg.type === 'offer') {
+        if (!hostEnabledRef.current || msg.password !== myPassRef.current) {
+          signalSend(msg.from, { type: 'rejected', reason: 'Parola hatalı veya erişim kapalı.' });
+          return;
+        }
+        cleanupPeer(); // synchronously resets ICE queue BEFORE awaiting screen capture
+        setRole('host');
+        setConnState('connecting');
+        try {
+          const stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { frameRate: { ideal: 60, max: 60 } },
+            audio: false,
+          });
+          streamRef.current = stream;
+          const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+          pcRef.current = pc;
+          stream.getTracks().forEach((tr) => {
+            try {
+              (tr as MediaStreamTrack & { contentHint?: string }).contentHint = 'motion';
+            } catch {
+              // ignore
+            }
+            pc.addTrack(tr, stream);
+          });
+          pc.ondatachannel = (dce) => {
+            const ch = dce.channel;
+            dcRef.current = ch;
+            ch.onmessage = (m) => {
+              window.behvio.remote.injectInput(String(m.data)).catch(() => {});
+            };
+          };
+          pc.onicecandidate = (ice) => {
+            if (ice.candidate) signalSend(msg.from, { type: 'ice', from: myIdRef.current, candidate: ice.candidate.toJSON() });
+          };
+          pc.onconnectionstatechange = () => {
+            if (pc.connectionState === 'connected') {
+              setConnState('connected');
+              onNotify('Behvio Uzaktan Bağlantı kuruldu! Karşı taraf ekranını görüntülüyor ve kontrol edebiliyor.', 'info');
+            } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+              cleanupPeer();
+            }
+          };
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+          await flushPendingIce(pc);
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          signalSend(msg.from, { type: 'answer', from: myIdRef.current, sdp: { type: answer.type, sdp: answer.sdp } });
+        } catch (err) {
+          cleanupPeer();
+          signalSend(msg.from, { type: 'rejected', reason: 'Karşı bilgisayarda ekran paylaşımı başlatılamadı.' });
+          onNotify(`Ekran paylaşımı başlatılamadı: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        }
+      } else if (msg.type === 'answer') {
+        const pc = pcRef.current;
+        if (!pc || pc.signalingState !== 'have-local-offer') return;
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+        await flushPendingIce(pc);
+      } else if (msg.type === 'ice' && msg.candidate) {
+        const pc = pcRef.current;
+        if (!pc || !pc.remoteDescription) {
+          pendingIceRef.current.push(msg.candidate);
+        } else {
+          await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+        }
+      } else if (msg.type === 'rejected') {
+        cleanupPeer();
+        onNotify(msg.reason || 'Bağlantı reddedildi.', 'error');
+      }
+    };
+
     window.behvio.remote.getIdentity().then(({ id, password }) => {
       if (!alive) return;
       setMyId(id);
@@ -108,35 +242,38 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
       myIdRef.current = cleanId;
       myPassRef.current = password;
 
-      const connectWs = () => {
+      const connectBroker = (url: string) => {
         if (!alive) return;
-        const ws = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt');
+        let ws: WebSocket;
+        try {
+          ws = new WebSocket(url, 'mqtt');
+        } catch {
+          setTimeout(() => connectBroker(url), 5000);
+          return;
+        }
         ws.binaryType = 'arraybuffer';
-        wsRef.current = ws;
+        wsListRef.current.set(url, ws);
 
         ws.onopen = () => {
-          ws.send(mqttConnectPacket(`bhv_${cleanId}_${Math.floor(Math.random() * 9999)}`));
-          if (pingRef.current) clearInterval(pingRef.current);
-          pingRef.current = setInterval(() => {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(new Uint8Array([0xc0, 0x00])); // MQTT PINGREQ
-            }
-          }, 25000);
+          ws.send(mqttConnectPacket(`bhv_${cleanId}_${Math.floor(Math.random() * 999999)}`));
         };
-
         ws.onclose = () => {
-          setSignalOnline(false);
-          if (pingRef.current) clearInterval(pingRef.current);
-          if (alive) setTimeout(connectWs, 3000);
+          onlineSetRef.current.delete(url);
+          setSignalOnline(onlineSetRef.current.size > 0);
+          if (wsListRef.current.get(url) === ws) wsListRef.current.delete(url);
+          if (alive) setTimeout(() => connectBroker(url), 3000);
         };
-
         ws.onerror = () => {
-          setSignalOnline(false);
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
         };
-
         ws.onmessage = async (ev) => {
           const u8 = new Uint8Array(ev.data as ArrayBuffer);
           if (u8[0] === 0x20) {
+            onlineSetRef.current.add(url);
             setSignalOnline(true);
             ws.send(mqttSubscribePacket(`behvio/remote/${cleanId}`));
             return;
@@ -144,86 +281,34 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
           const pub = parseMqttPublish(u8);
           if (!pub) return;
           try {
-            const msg = JSON.parse(pub.payload);
-            if (msg.type === 'offer') {
-              if (!hostEnabledRef.current || msg.password !== myPassRef.current) {
-                ws.send(
-                  mqttPublishPacket(
-                    `behvio/remote/${msg.from}`,
-                    JSON.stringify({ type: 'rejected', reason: 'Parola hatalı veya erişim kapalı.' })
-                  )
-                );
-                return;
-              }
-              cleanupPeer();
-              setRole('host');
-              setConnState('connecting');
-              const stream = await navigator.mediaDevices.getDisplayMedia({
-                video: true,
-                audio: false,
-              });
-              streamRef.current = stream;
-              const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-              pcRef.current = pc;
-              stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
-              pc.ondatachannel = (dce) => {
-                const ch = dce.channel;
-                dcRef.current = ch;
-                ch.onmessage = (m) => {
-                  window.behvio.remote.injectInput(String(m.data));
-                };
-              };
-              pc.onicecandidate = (ice) => {
-                if (ice.candidate) {
-                  ws.send(
-                    mqttPublishPacket(
-                      `behvio/remote/${msg.from}`,
-                      JSON.stringify({ type: 'ice', candidate: ice.candidate })
-                    )
-                  );
-                }
-              };
-              pc.onconnectionstatechange = () => {
-                if (pc.connectionState === 'connected') {
-                  setConnState('connected');
-                  onNotify('Uzak bağlantı kuruldu! Karşı taraf ekranını görüntülüyor.', 'info');
-                } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-                  cleanupPeer();
-                }
-              };
-              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              ws.send(
-                mqttPublishPacket(
-                  `behvio/remote/${msg.from}`,
-                  JSON.stringify({ type: 'answer', sdp: answer })
-                )
-              );
-            } else if (msg.type === 'answer' && pcRef.current) {
-              if (timeoutRef.current) clearTimeout(timeoutRef.current);
-              await pcRef.current.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-            } else if (msg.type === 'ice' && pcRef.current && msg.candidate) {
-              await pcRef.current.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
-            } else if (msg.type === 'rejected') {
-              if (timeoutRef.current) clearTimeout(timeoutRef.current);
-              cleanupPeer();
-              onNotify(msg.reason || 'Bağlantı reddedildi.', 'error');
-            }
+            await handleSignal(JSON.parse(pub.payload));
           } catch {
             // ignore malformed
           }
         };
       };
-      connectWs();
+
+      SIGNAL_BROKERS.forEach(connectBroker);
+      if (pingRef.current) clearInterval(pingRef.current);
+      pingRef.current = setInterval(() => {
+        for (const ws of wsListRef.current.values()) {
+          if (ws.readyState === WebSocket.OPEN) ws.send(new Uint8Array([0xc0, 0x00])); // MQTT PINGREQ
+        }
+      }, 25000);
     });
 
     return () => {
       alive = false;
       if (pingRef.current) clearInterval(pingRef.current);
-      if (timeoutRef.current) clearTimeout(timeoutRef.current);
       cleanupPeer();
-      wsRef.current?.close();
+      for (const ws of wsListRef.current.values()) {
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+      }
+      wsListRef.current.clear();
     };
   }, []);
 
@@ -234,7 +319,7 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
       return;
     }
 
-    // Same-PC loopback WebRTC test so user can verify live streaming immediately on 1 PC
+    // Same-PC loopback test: full WebRTC video + DataChannel + real input injection on 1 PC
     if (cleanTarget === myIdRef.current) {
       if (targetPass.trim() !== myPassRef.current) {
         onNotify('Parola hatalı!', 'error');
@@ -244,31 +329,38 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
         cleanupPeer();
         setRole('viewer');
         setConnState('connecting');
+        setControlActive(false); // own mouse would fight itself — user can enable with 1 click
         const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
         streamRef.current = stream;
         const pcHost = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         const pcView = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        loopHostRef.current = pcHost;
         pcRef.current = pcView;
         stream.getTracks().forEach((tr) => pcHost.addTrack(tr, stream));
+        const dc = pcView.createDataChannel('control');
+        dcRef.current = dc;
+        pcHost.ondatachannel = (dce) => {
+          dce.channel.onmessage = (m) => {
+            window.behvio.remote.injectInput(String(m.data)).catch(() => {});
+          };
+        };
         pcHost.onicecandidate = (e) => e.candidate && pcView.addIceCandidate(e.candidate).catch(() => {});
         pcView.onicecandidate = (e) => e.candidate && pcHost.addIceCandidate(e.candidate).catch(() => {});
         pcView.ontrack = (ev) => {
-          if (videoRef.current && ev.streams[0]) {
-            videoRef.current.srcObject = ev.streams[0];
-          }
+          if (videoRef.current && ev.streams[0]) videoRef.current.srcObject = ev.streams[0];
         };
         pcView.onconnectionstatechange = () => {
           if (pcView.connectionState === 'connected') {
             setConnState('connected');
-            onNotify('Behvio Uzaktan Bağlantı yerel testi başarılı (60 FPS WebRTC aktif)!', 'success');
+            onNotify('Yerel test başarılı! Görüntü + kontrol kanalı aktif. "Fare/Klavye Kontrolü" butonuyla kontrolü açabilirsin.', 'success');
           }
         };
-        const offer = await pcHost.createOffer();
-        await pcHost.setLocalDescription(offer);
-        await pcView.setRemoteDescription(offer);
-        const answer = await pcView.createAnswer();
-        await pcView.setLocalDescription(answer);
-        await pcHost.setRemoteDescription(answer);
+        const offer = await pcView.createOffer({ offerToReceiveVideo: true });
+        await pcView.setLocalDescription(offer);
+        await pcHost.setRemoteDescription(offer);
+        const answer = await pcHost.createAnswer();
+        await pcHost.setLocalDescription(answer);
+        await pcView.setRemoteDescription(answer);
       } catch (err) {
         cleanupPeer();
         onNotify(`Ekran yakalama hatası: ${err instanceof Error ? err.message : String(err)}`, 'error');
@@ -276,77 +368,85 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
       return;
     }
 
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      onNotify('Sinyal sunucusuna bağlanılıyor, birkaç saniye sonra tekrar dene.', 'error');
+    if (onlineSetRef.current.size === 0) {
+      onNotify('Sinyal sunucularına bağlanılıyor, 2-3 saniye sonra tekrar dene.', 'error');
       return;
     }
     cleanupPeer();
     setRole('viewer');
     setConnState('connecting');
+    setControlActive(true);
 
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     pcRef.current = pc;
     pc.addTransceiver('video', { direction: 'recvonly' });
-    const dc = pc.createDataChannel('control');
+    const dc = pc.createDataChannel('control', { ordered: true });
     dcRef.current = dc;
 
     pc.ontrack = (ev) => {
       if (videoRef.current && ev.streams[0]) {
         videoRef.current.srcObject = ev.streams[0];
+      } else if (videoRef.current) {
+        videoRef.current.srcObject = new MediaStream([ev.track]);
       }
     };
     pc.onicecandidate = (ice) => {
-      if (ice.candidate) {
-        wsRef.current?.send(
-          mqttPublishPacket(
-            `behvio/remote/${cleanTarget}`,
-            JSON.stringify({ type: 'ice', candidate: ice.candidate })
-          )
-        );
-      }
+      if (ice.candidate) signalSend(cleanTarget, { type: 'ice', from: myIdRef.current, candidate: ice.candidate.toJSON() });
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') {
+        if (timeoutRef.current) clearTimeout(timeoutRef.current);
         setConnState('connected');
-        onNotify('Behvio Uzaktan Bağlantı kuruldu!', 'success');
-      } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+        onNotify('Behvio Uzaktan Bağlantı kuruldu! Fare ve klavye kontrolü aktif.', 'success');
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         cleanupPeer();
       }
     };
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    wsRef.current.send(
-      mqttPublishPacket(
-        `behvio/remote/${cleanTarget}`,
-        JSON.stringify({
-          type: 'offer',
-          from: myIdRef.current,
-          password: targetPass.trim(),
-          sdp: offer,
-        })
-      )
-    );
+    signalSend(cleanTarget, {
+      type: 'offer',
+      from: myIdRef.current,
+      password: targetPass.trim(),
+      sdp: { type: offer.type, sdp: offer.sdp },
+    });
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     timeoutRef.current = setTimeout(() => {
-      if (pcRef.current && pcRef.current.connectionState !== 'connected') {
+      if (pcRef.current === pc && pc.connectionState !== 'connected') {
         cleanupPeer();
-        onNotify('Karşı bilgisayar yanıt vermedi — Behvio açık ve ID/Parola doğru olduğundan emin ol.', 'error');
+        onNotify('Karşı bilgisayar yanıt vermedi — Behvio açık, Araç Kutusu > Uzaktan Bağlantı sekmesi açık ve ID/Parola doğru olmalı.', 'error');
       }
-    }, 15000);
+    }, 25000);
   };
 
   const sendControl = (line: string) => {
-    if (controlActive && dcRef.current?.readyState === 'open') {
+    if (controlActiveRef.current && dcRef.current?.readyState === 'open') {
       dcRef.current.send(line);
     }
   };
 
+  const normCoords = (e: React.MouseEvent<HTMLVideoElement>) => {
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    // Account for letterboxing (object-contain) so clicks land exactly where the user sees them
+    const vw = el.videoWidth || rect.width;
+    const vh = el.videoHeight || rect.height;
+    const scale = Math.min(rect.width / vw, rect.height / vh);
+    const dispW = vw * scale;
+    const dispH = vh * scale;
+    const offX = (rect.width - dispW) / 2;
+    const offY = (rect.height - dispH) / 2;
+    const xn = Math.max(0, Math.min(1, (e.clientX - rect.left - offX) / dispW));
+    const yn = Math.max(0, Math.min(1, (e.clientY - rect.top - offY) / dispH));
+    return `${xn.toFixed(4)}|${yn.toFixed(4)}`;
+  };
+
   const handleVideoMouseMove = (e: React.MouseEvent<HTMLVideoElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const xn = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const yn = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
-    sendControl(`M|${xn.toFixed(4)}|${yn.toFixed(4)}`);
+    const now = performance.now();
+    if (now - lastMoveRef.current < 28) return; // ~35 Hz, keeps input pipe lag-free
+    lastMoveRef.current = now;
+    sendControl(`M|${normCoords(e)}`);
   };
 
   return (
@@ -509,10 +609,11 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
             tabIndex={0}
             onMouseMove={handleVideoMouseMove}
             onMouseDown={(e) => {
+              e.preventDefault();
               e.currentTarget.focus();
-              sendControl(`MD|${e.button}`);
+              sendControl(`MD|${e.button}|${normCoords(e)}`);
             }}
-            onMouseUp={(e) => sendControl(`MU|${e.button}`)}
+            onMouseUp={(e) => sendControl(`MU|${e.button}|${normCoords(e)}`)}
             onWheel={(e) => sendControl(`W|${e.deltaY > 0 ? -120 : 120}`)}
             onKeyDown={(e) => {
               e.preventDefault();
@@ -523,7 +624,7 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
               sendControl(`KU|${e.keyCode}`);
             }}
             onContextMenu={(e) => e.preventDefault()}
-            className="w-full aspect-video bg-black rounded-xl border border-white/10 cursor-crosshair outline-none"
+            className="w-full aspect-video object-contain bg-black rounded-xl border border-white/10 cursor-crosshair outline-none"
           />
         </div>
       )}

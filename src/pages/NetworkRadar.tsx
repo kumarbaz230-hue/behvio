@@ -191,6 +191,7 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
   const [status, setStatus] = useState<NetworkStatusReport | null>(() => pageCache.networkStatus);
   const [testing, setTesting] = useState(false);
   const [togglingDpi, setTogglingDpi] = useState(false);
+  const [dpiMode, setDpiMode] = useState<'mode1' | 'mode2' | 'mode3'>('mode1');
 
   const [selectedRegion, setSelectedRegion] = useState<string>(
     () => pageCache.networkStatus?.activeRouteRegionId || 'fr-par'
@@ -231,13 +232,14 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
     }
   }, []);
 
-  const handleToggleDpi = async () => {
+  const handleToggleDpi = async (forceEnable = false) => {
     setTogglingDpi(true);
     try {
       const isCurrentlyActive = Boolean(status?.dpiActive);
-      const res = isCurrentlyActive
-        ? await window.behvio.network.disableDpiBypass(status?.interfaceAlias || '')
-        : await window.behvio.network.enableDpiBypass(status?.interfaceAlias || '');
+      const res =
+        isCurrentlyActive && !forceEnable
+          ? await window.behvio.network.disableDpiBypass(status?.interfaceAlias || '')
+          : await window.behvio.network.enableDpiBypass(status?.interfaceAlias || '', dpiMode);
       onNotify(res.message, res.ok ? 'success' : 'error');
       const refreshed = await window.behvio.network.getStatus();
       setStatus(refreshed);
@@ -691,6 +693,37 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
             </span>
           </div>
 
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['mode1', 'Mod 1: Standart (-5 + DNS)'],
+                ['mode2', 'Mod 2: Katı ISS (-5 + TTL 3)'],
+                ['mode3', 'Mod 3: Alternatif (-9 + DNS)'],
+              ] as const
+            ).map(([mId, mLbl]) => (
+              <button
+                key={mId}
+                onClick={() => setDpiMode(mId)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                  dpiMode === mId
+                    ? 'bg-violet-500/25 border-violet-400/60 text-white'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'
+                }`}
+              >
+                {mLbl}
+              </button>
+            ))}
+            {dpiActive && (
+              <button
+                onClick={() => handleToggleDpi(true)}
+                disabled={togglingDpi}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-black bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 text-cyan-200 cursor-pointer"
+              >
+                Seçili Modla Yenile
+              </button>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="text-[11px] text-slate-400">
               {dpiActive
@@ -710,7 +743,7 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
                   })}
             </div>
             <button
-              onClick={handleToggleDpi}
+              onClick={() => handleToggleDpi()}
               disabled={togglingDpi}
               className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black transition cursor-pointer disabled:opacity-50 ${
                 dpiActive

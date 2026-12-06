@@ -623,7 +623,8 @@ exit 0
 }
 
 export async function enableDpiBypass(
-  _interfaceAlias: string
+  _interfaceAlias: string,
+  dpiMode: 'mode1' | 'mode2' | 'mode3' = 'mode1'
 ): Promise<{ ok: boolean; message: string }> {
   const netDir = getNetShieldDir();
   const exePath = path.join(netDir, 'behvio-netshield.exe');
@@ -632,66 +633,66 @@ export async function enableDpiBypass(
     return { ok: false, message: 'Behvio NetShield motoru bulunamadı.' };
   }
 
-  if (await isNetShieldRunningFast()) {
-    return {
-      ok: true,
-      message: 'Behvio NetShield zaten arka planda aktif.',
-    };
+  // Exact ValdikSS/GoodbyeDPI presets:
+  // mode1 = exact 2_any_country_dnsredir.cmd (-5 + Yandex 1253 DNS redirect)
+  // mode2 = Turkey strict ISP preset (-5 --set-ttl 3 + Yandex 1253 DNS redirect)
+  // mode3 = ValdikSS modern -9 preset (+ Yandex 1253 DNS redirect)
+  const modeArgsMap: Record<string, string[]> = {
+    mode1: ['-5', '--dns-addr', '77.88.8.8', '--dns-port', '1253', '--dnsv6-addr', '2a02:6b8::feed:0ff', '--dnsv6-port', '1253'],
+    mode2: ['-5', '--set-ttl', '3', '--dns-addr', '77.88.8.8', '--dns-port', '1253', '--dnsv6-addr', '2a02:6b8::feed:0ff', '--dnsv6-port', '1253'],
+    mode3: ['-9', '--dns-addr', '77.88.8.8', '--dns-port', '1253', '--dnsv6-addr', '2a02:6b8::feed:0ff', '--dnsv6-port', '1253'],
+  };
+  const dpiArgs = modeArgsMap[dpiMode] || modeArgsMap.mode1;
+  const binPathValue = `"${exePath}" ${dpiArgs.join(' ')}`;
+
+  // 1. Always stop any stale old service/process and ensure WinDivert1.4 is NOT disabled
+  const serviceScript = `
+$ErrorActionPreference = 'SilentlyContinue'
+sc.exe stop "GoodbyeDPI" 2>&1 | Out-Null
+sc.exe delete "GoodbyeDPI" 2>&1 | Out-Null
+Get-Process -Name 'behvio-netshield','goodbyedpi' | Stop-Process -Force
+Start-Sleep -Milliseconds 250
+sc.exe config "WinDivert1.4" start= demand 2>&1 | Out-Null
+sc.exe config "WinDivert" start= demand 2>&1 | Out-Null
+sc.exe create "GoodbyeDPI" binPath= '${binPathValue.replace(/'/g, "''")}' start= "auto" 2>&1 | Out-Null
+sc.exe description "GoodbyeDPI" "Behvio NetShield Active DPI Circumvention Service" 2>&1 | Out-Null
+sc.exe start "GoodbyeDPI" 2>&1 | Out-Null
+ipconfig /flushdns | Out-Null
+exit 0
+`;
+  await runElevatedScriptFile(serviceScript, 15000);
+  await new Promise((r) => setTimeout(r, 400));
+
+  let alive = await isNetShieldRunningFast();
+
+  // Fallback: direct process spawn if SCM service start was blocked by security software
+  if (!alive) {
+    try {
+      const child = spawn(exePath, dpiArgs, {
+        cwd: netDir,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+      await new Promise((r) => setTimeout(r, 450));
+      await execFileAsync('ipconfig.exe', ['/flushdns'], { windowsHide: true, timeout: 4000 }).catch(() => {});
+      alive = await isNetShieldRunningFast();
+    } catch {
+      // ignore
+    }
   }
 
-  // Clean up any stale/disabled WinDivert service before launching directly via Node spawn
-  await runPowerShellUtf8(
-    `
-    $ErrorActionPreference = 'SilentlyContinue'
-    Get-Process -Name 'behvio-netshield','goodbyedpi' | Stop-Process -Force
-    sc.exe stop WinDivert1.4 2>&1 | Out-Null
-    sc.exe config WinDivert1.4 start= demand 2>&1 | Out-Null
-    sc.exe delete WinDivert1.4 2>&1 | Out-Null
-    sc.exe stop WinDivert 2>&1 | Out-Null
-    sc.exe delete WinDivert 2>&1 | Out-Null
-  `,
-    6000
-  ).catch(() => {});
-
-  // Launch exact 2_any_country_dnsredir.cmd arguments directly via Node spawn (zero PowerShell $args bug!)
-  const dpiArgs = [
-    '-5',
-    '--dns-addr',
-    '77.88.8.8',
-    '--dns-port',
-    '1253',
-    '--dnsv6-addr',
-    '2a02:6b8::feed:0ff',
-    '--dnsv6-port',
-    '1253',
-  ];
-
-  try {
-    const child = spawn(exePath, dpiArgs, {
-      cwd: netDir,
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
-    child.unref();
-  } catch {
-    // fallback below
-  }
-
-  await new Promise((r) => setTimeout(r, 450));
-  await execFileAsync('ipconfig.exe', ['/flushdns'], { windowsHide: true, timeout: 4000 }).catch(() => {});
-
-  const alive = await isNetShieldRunningFast();
   if (alive) {
     return {
       ok: true,
-      message: 'Behvio NetShield aktif! Discord ve kısıtlı siteler için filtresiz bağlantı çalışıyor.',
+      message: `Behvio NetShield (${dpiMode === 'mode2' ? 'Mod 2: Katı ISS' : dpiMode === 'mode3' ? 'Mod 3: Modern -9' : 'Mod 1: Standart -5'}) Windows servisi olarak aktif! Discord ve kısıtlı sitelere girebilirsin.`,
     };
   }
 
   return {
     ok: false,
-    message: 'Behvio NetShield başlatılamadı — Behvio’yu yönetici olarak çalıştırdığından emin ol.',
+    message: 'Behvio NetShield başlatılamadı — antivirüs WinDivert sürücüsünü engelliyor olabilir.',
   };
 }
 
@@ -700,12 +701,13 @@ export async function disableDpiBypass(
 ): Promise<{ ok: boolean; message: string }> {
   const psScript = `
 $ErrorActionPreference = 'SilentlyContinue'
+sc.exe stop "GoodbyeDPI" 2>&1 | Out-Null
+sc.exe delete "GoodbyeDPI" 2>&1 | Out-Null
 Get-Process -Name 'behvio-netshield','goodbyedpi' | Stop-Process -Force
-Start-Sleep -Milliseconds 120
-sc.exe stop WinDivert1.4 2>&1 | Out-Null
-sc.exe delete WinDivert1.4 2>&1 | Out-Null
-sc.exe stop WinDivert 2>&1 | Out-Null
-sc.exe delete WinDivert 2>&1 | Out-Null
+Start-Sleep -Milliseconds 200
+sc.exe stop "WinDivert1.4" 2>&1 | Out-Null
+sc.exe stop "WinDivert" 2>&1 | Out-Null
+ipconfig /flushdns | Out-Null
 exit 0
 `;
 

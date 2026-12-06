@@ -85,12 +85,15 @@ import {
   toggleAdBlock,
 } from './services/toolbox';
 import {
+  applyBuiltinShaderWallpaper,
   applyCommunityWallpaper,
+  applyRemoteVideoWallpaper,
   applyStaticWallpaper,
   fetchCommunityWallpapers,
   getWallpaperState,
   listWallpaperDisplays,
   pickAndApplyLocalWallpaper,
+  searchOnlineLiveVideos,
   searchRedditWallpapers,
   searchWallhaven,
   setWallpaperSettings,
@@ -429,7 +432,11 @@ async function downloadAndLaunchUpdate(
 
     const total = Number(res.headers.get('content-length') || 0);
     const reader = res.body.getReader();
-    const ws = fs.createWriteStream(outPath);
+    const tmpPath = `${outPath}.part`;
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    const ws = fs.createWriteStream(tmpPath);
     let received = 0;
     let lastPct = -1;
 
@@ -437,7 +444,9 @@ async function downloadAndLaunchUpdate(
       const { done, value } = await reader.read();
       if (done) break;
       if (value) {
-        ws.write(Buffer.from(value));
+        if (!ws.write(Buffer.from(value))) {
+          await new Promise<void>((r) => ws.once('drain', () => r()));
+        }
         received += value.byteLength;
         if (total > 0) {
           const pct = Math.min(100, Math.round((received / total) * 100));
@@ -453,21 +462,92 @@ async function downloadAndLaunchUpdate(
         }
       }
     }
+    // Wait for 'close' (OS file handle released), not just 'finish' — otherwise Windows
+    // returns ERROR_SHARING_VIOLATION when we try to execute the installer.
     await new Promise<void>((resolve, reject) => {
-      ws.on('finish', () => resolve());
-      ws.on('error', reject);
+      ws.once('close', () => resolve());
+      ws.once('error', reject);
       ws.end();
     });
 
-    // Launch downloaded installer reliably via Windows ShellExecute (independent of Behvio process exit)
-    const openErr = await shell.openPath(outPath);
-    if (openErr) {
-      spawn('cmd.exe', ['/c', `start "" "${outPath}"`], {
+    const size = fs.statSync(tmpPath).size;
+    if (size < 10_000_000 || (total > 0 && size !== total)) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {}
+      const msg = `Güncelleme dosyası eksik indi (${Math.round(size / 1048576)} MB). Lütfen tekrar dene.`;
+      sendUpdaterStatus({ state: 'error', message: msg });
+      return { ok: false, message: msg };
+    }
+    try {
+      if (fs.existsSync(outPath)) fs.unlinkSync(outPath);
+    } catch {}
+    fs.renameSync(tmpPath, outPath);
+
+    // Remove older downloaded installers
+    try {
+      for (const f of fs.readdirSync(updatesDir)) {
+        const full = path.join(updatesDir, f);
+        if (full !== outPath && /^Behvio-Setup-.*\.exe(\.part)?$/i.test(f)) {
+          try {
+            fs.unlinkSync(full);
+          } catch {}
+        }
+      }
+    } catch {}
+
+    sendUpdaterStatus({
+      state: 'downloading',
+      message: `Behvio v${version} indirildi — kurulum başlatılıyor...`,
+      version,
+      percent: 100,
+    });
+
+    // Fully detached launcher: wscript (hidden) -> cmd waits for Behvio to exit, stops services,
+    // kills helpers, then starts the installer. Survives Behvio's own process exit.
+    const tempDir = app.getPath('temp');
+    const cmdPath = path.join(tempDir, 'behvio_update_run.cmd');
+    const vbsPath = path.join(tempDir, 'behvio_update_run.vbs');
+    const logPath = path.join(tempDir, 'behvio_update_run.log');
+    const cmdBody = [
+      '@echo off',
+      'chcp 65001 >nul',
+      `echo [%date% %time%] updater started > "${logPath}"`,
+      'ping 127.0.0.1 -n 3 >nul',
+      'sc.exe stop GoodbyeDPI >nul 2>&1',
+      'taskkill /F /IM Behvio.exe >nul 2>&1',
+      'for %%P in (behvio-netshield.exe goodbyedpi.exe Magpie.exe PresentMon.exe tun2socks.exe warp-plus.exe) do taskkill /F /IM %%P /T >nul 2>&1',
+      'ping 127.0.0.1 -n 2 >nul',
+      `echo [%date% %time%] launching installer >> "${logPath}"`,
+      `start "" "${outPath}"`,
+      `echo [%date% %time%] start exit=%errorlevel% >> "${logPath}"`,
+      '',
+    ].join('\r\n');
+    fs.writeFileSync(cmdPath, cmdBody, 'utf-8');
+    const vbsBody = `CreateObject("WScript.Shell").Run """${cmdPath}""", 0, False\r\n`;
+    fs.writeFileSync(vbsPath, vbsBody, 'utf-8');
+
+    let launched = false;
+    try {
+      const child = spawn('wscript.exe', [vbsPath], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.on('error', () => {});
+      child.unref();
+      launched = true;
+    } catch {
+      launched = false;
+    }
+    if (!launched) {
+      spawn('cmd.exe', ['/c', 'start', '""', '/min', cmdPath], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
       }).unref();
     }
+
     setTimeout(() => {
       isQuitting = true;
       setFrameGenMetricsListener(() => {});
@@ -706,8 +786,10 @@ ipcMain.handle('booster:scanCrashes', async () => scanCrashDetective());
 // Network & Ping + Behvio NetShield + Country Route Optimizer
 ipcMain.handle('network:pingServers', async () => pingGameServers());
 ipcMain.handle('network:getStatus', async () => getNetworkStatus());
-ipcMain.handle('network:enableDpiBypass', async (_e, interfaceAlias: string) =>
-  enableDpiBypass(interfaceAlias)
+ipcMain.handle(
+  'network:enableDpiBypass',
+  async (_e, interfaceAlias: string, dpiMode: 'mode1' | 'mode2' | 'mode3' = 'mode1') =>
+    enableDpiBypass(interfaceAlias, dpiMode)
 );
 ipcMain.handle('network:disableDpiBypass', async (_e, interfaceAlias: string) =>
   disableDpiBypass(interfaceAlias)
@@ -756,8 +838,21 @@ ipcMain.handle(
   async (_e, query: string, page = 1, sorting: 'relevance' | 'toplist' | 'random' = 'relevance') =>
     searchWallhaven(query, page, sorting)
 );
-ipcMain.handle('wallpaper:searchReddit', async (_e, subreddit = 'wallpapers') =>
-  searchRedditWallpapers(subreddit)
+ipcMain.handle('wallpaper:searchReddit', async (_e, topic = 'Ataturk', page = 1) =>
+  searchRedditWallpapers(topic, page)
+);
+ipcMain.handle('wallpaper:searchLiveVideos', async (_e, query = 'Space', page = 1) =>
+  searchOnlineLiveVideos(query, page)
+);
+ipcMain.handle(
+  'wallpaper:applyRemoteVideo',
+  async (_e, videoUrl: string, title: string, targetDisplayId: number | 'all' = 'all') =>
+    applyRemoteVideoWallpaper(videoUrl, title, targetDisplayId)
+);
+ipcMain.handle(
+  'wallpaper:applyShader',
+  async (_e, shaderId: string, title: string, targetDisplayId: number | 'all' = 'all') =>
+    applyBuiltinShaderWallpaper(shaderId, title, targetDisplayId)
 );
 ipcMain.handle('wallpaper:applyStatic', async (_e, imageUrl: string, title: string) =>
   applyStaticWallpaper(imageUrl, title)

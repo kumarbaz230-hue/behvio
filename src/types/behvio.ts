@@ -510,7 +510,10 @@ export interface BehvioBridge {
   network: {
     pingServers: () => Promise<ServerPingResult[]>;
     getStatus: () => Promise<NetworkStatusReport>;
-    enableDpiBypass: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
+    enableDpiBypass: (
+      interfaceAlias: string,
+      dpiMode?: 'mode1' | 'mode2' | 'mode3'
+    ) => Promise<{ ok: boolean; message: string }>;
     disableDpiBypass: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
     enableStabilizer: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
     disableStabilizer: (interfaceAlias: string) => Promise<{ ok: boolean; message: string }>;
@@ -576,10 +579,30 @@ export interface BehvioBridge {
       ok: boolean;
       items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
     }>;
-    searchReddit: (subreddit?: string) => Promise<{
+    searchReddit: (
+      topic?: string,
+      page?: number
+    ) => Promise<{
       ok: boolean;
       items: Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>;
     }>;
+    searchLiveVideos: (
+      query?: string,
+      page?: number
+    ) => Promise<{
+      ok: boolean;
+      items: Array<{ id: string; title: string; thumbUrl: string; videoUrl: string; resolution: string }>;
+    }>;
+    applyRemoteVideo: (
+      videoUrl: string,
+      title: string,
+      targetDisplayId?: number | 'all'
+    ) => Promise<{ ok: boolean; message: string; state: WallpaperState }>;
+    applyShader: (
+      shaderId: string,
+      title: string,
+      targetDisplayId?: number | 'all'
+    ) => Promise<{ ok: boolean; message: string; state: WallpaperState }>;
     applyStatic: (imageUrl: string, title: string) => Promise<{ ok: boolean; message: string }>;
   };
   toolbox: {

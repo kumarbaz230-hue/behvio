@@ -116,8 +116,8 @@ const behvioApi = {
   network: {
     pingServers: () => ipcRenderer.invoke('network:pingServers'),
     getStatus: () => ipcRenderer.invoke('network:getStatus'),
-    enableDpiBypass: (interfaceAlias: string) =>
-      ipcRenderer.invoke('network:enableDpiBypass', interfaceAlias),
+    enableDpiBypass: (interfaceAlias: string, dpiMode: 'mode1' | 'mode2' | 'mode3' = 'mode1') =>
+      ipcRenderer.invoke('network:enableDpiBypass', interfaceAlias, dpiMode),
     disableDpiBypass: (interfaceAlias: string) =>
       ipcRenderer.invoke('network:disableDpiBypass', interfaceAlias),
     enableStabilizer: (interfaceAlias: string) =>
@@ -180,8 +180,14 @@ const behvioApi = {
     listDisplays: () => ipcRenderer.invoke('wallpaper:listDisplays'),
     searchWallhaven: (query: string, page = 1, sorting = 'relevance') =>
       ipcRenderer.invoke('wallpaper:searchWallhaven', query, page, sorting),
-    searchReddit: (subreddit = 'wallpapers') =>
-      ipcRenderer.invoke('wallpaper:searchReddit', subreddit),
+    searchReddit: (topic = 'Ataturk', page = 1) =>
+      ipcRenderer.invoke('wallpaper:searchReddit', topic, page),
+    searchLiveVideos: (query = 'Space', page = 1) =>
+      ipcRenderer.invoke('wallpaper:searchLiveVideos', query, page),
+    applyRemoteVideo: (videoUrl: string, title: string, targetDisplayId: number | 'all' = 'all') =>
+      ipcRenderer.invoke('wallpaper:applyRemoteVideo', videoUrl, title, targetDisplayId),
+    applyShader: (shaderId: string, title: string, targetDisplayId: number | 'all' = 'all') =>
+      ipcRenderer.invoke('wallpaper:applyShader', shaderId, title, targetDisplayId),
     applyStatic: (imageUrl: string, title: string) =>
       ipcRenderer.invoke('wallpaper:applyStatic', imageUrl, title),
   },

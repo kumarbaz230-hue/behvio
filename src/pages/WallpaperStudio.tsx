@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
   Search,
@@ -36,6 +36,36 @@ const GALLERY_CHIPS: Array<{ query: string; label: string }> = [
   { query: 'Istanbul Turkey', label: 'Türkiye & İstanbul' },
 ];
 
+const LIVE_VIDEO_CHIPS: Array<{ query: string; label: string }> = [
+  { query: 'Space', label: 'Uzay' },
+  { query: 'Ocean', label: 'Okyanus' },
+  { query: 'Aurora', label: 'Kuzey Işıkları' },
+  { query: 'Earth', label: 'Dünya' },
+  { query: 'Fire', label: 'Ateş' },
+  { query: 'City night', label: 'Şehir Gecesi' },
+  { query: 'Clouds timelapse', label: 'Bulutlar' },
+  { query: 'Rain', label: 'Yağmur' },
+  { query: 'Istanbul', label: 'İstanbul' },
+  { query: 'Turkish flag', label: 'Türk Bayrağı' },
+  { query: 'Nature', label: 'Doğa' },
+  { query: 'Waterfall', label: 'Şelale' },
+];
+
+const SHADER_SCENES: Array<{ id: string; title: string; preview: string }> = [
+  { id: 'matrix', title: 'Matrix Kod Yağmuru', preview: 'linear-gradient(180deg,#021a0d,#000)' },
+  { id: 'synthwave', title: 'Synthwave Gün Batımı', preview: 'linear-gradient(180deg,#2a0845,#ff4d8d 70%,#120326)' },
+  { id: 'galaxy', title: 'Dönen Galaksi', preview: 'radial-gradient(circle,#7c3aed,#0b0620 70%)' },
+  { id: 'aurora', title: 'Kuzey Işıkları', preview: 'linear-gradient(180deg,#040714,#10b981 60%,#040714)' },
+  { id: 'ember', title: 'Ateş Kıvılcımları', preview: 'linear-gradient(0deg,#ff6a00,#1a0402 70%)' },
+  { id: 'ocean', title: 'Derin Okyanus Dalgaları', preview: 'linear-gradient(180deg,#02101c,#0ea5e9)' },
+  { id: 'starfield', title: 'Hiperuzay Yıldız Akışı', preview: 'radial-gradient(circle,#e0f2fe 1%,#03050e 40%)' },
+  { id: 'rain', title: 'Neon Yağmur', preview: 'linear-gradient(180deg,#050a16,#1e3a5f)' },
+  { id: 'plasma', title: 'Renkli Plazma', preview: 'linear-gradient(135deg,#f43f5e,#8b5cf6,#06b6d4)' },
+  { id: 'cybergrid', title: 'Cyber Grid', preview: 'linear-gradient(180deg,#04081a,#00ebff 90%)' },
+  { id: 'goldendust', title: 'Altın Toz', preview: 'radial-gradient(circle,#ffd455,#08080c 60%)' },
+  { id: 'crimsonmoon', title: 'Kızıl Ay (Ay Yıldız)', preview: 'radial-gradient(circle,#ff4d6d,#14030c 60%)' },
+];
+
 export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ onNotify }) => {
   const [items, setItems] = useState<CommunityWallpaperItem[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -60,6 +90,19 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ onNotify }) =>
     Array<{ id: string; title: string; thumbUrl: string; fullUrl: string; resolution: string }>
   >([]);
   const [galLoading, setGalLoading] = useState(false);
+  const galItemsRef = useRef(galItems);
+  galItemsRef.current = galItems;
+
+  // Live sub-tabs: community pack, unlimited online live videos, 60 FPS GPU scenes
+  const [liveSub, setLiveSub] = useState<'community' | 'online' | 'shader'>('community');
+  const [lvQuery, setLvQuery] = useState('Space');
+  const [lvPage, setLvPage] = useState(1);
+  const [lvItems, setLvItems] = useState<
+    Array<{ id: string; title: string; thumbUrl: string; videoUrl: string; resolution: string }>
+  >([]);
+  const [lvLoading, setLvLoading] = useState(false);
+  const lvItemsRef = useRef(lvItems);
+  lvItemsRef.current = lvItems;
 
   const [state, setState] = useState<WallpaperState>({
     active: false,
@@ -116,29 +159,86 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ onNotify }) =>
   const runGallerySearch = async (qStr?: string, nextPage = 1, append = false) => {
     const q = (qStr ?? galQuery).trim() || '4K Gaming';
     setGalQuery(q);
-    setGalPage(nextPage);
     setGalLoading(true);
     try {
       const [whRes, wmRes] = await Promise.all([
         window.behvio.wallpaper.searchWallhaven(q, nextPage, 'relevance'),
-        nextPage === 1 ? window.behvio.wallpaper.searchReddit(q) : Promise.resolve({ ok: true, items: [] }),
+        window.behvio.wallpaper.searchReddit(q, nextPage),
       ]);
       const merged = [
         ...(whRes.ok ? whRes.items : []),
-        ...(wmRes.ok ? wmRes.items.slice(0, 12) : []),
+        ...(wmRes.ok ? wmRes.items : []),
       ];
-      if (merged.length > 0) {
-        setGalItems((prev) => {
-          const base = append ? prev : [];
-          const seen = new Set(base.map((x) => x.fullUrl));
-          return [...base, ...merged.filter((m) => !seen.has(m.fullUrl))];
-        });
-      } else if (!append) {
-        setGalItems([]);
-        onNotify('Bu aramada görsel bulunamadı, farklı bir anahtar kelime dene.', 'info');
+      if (!append) {
+        setGalItems(merged);
+        setGalPage(1);
+        if (merged.length === 0) {
+          onNotify('Bu aramada görsel bulunamadı, farklı bir anahtar kelime dene.', 'info');
+        }
+        return;
+      }
+      const seenG = new Set(galItemsRef.current.map((x) => x.fullUrl));
+      const freshG = merged.filter((m) => !seenG.has(m.fullUrl));
+      const added = freshG.length;
+      if (added > 0) {
+        setGalItems((prev) => [...prev, ...freshG]);
+        setGalPage(nextPage);
+        onNotify(`Sayfa ${nextPage}: ${added} yeni görsel eklendi.`, 'success');
+      } else {
+        onNotify('Bu aramada tüm sonuçların sonuna ulaşıldı.', 'info');
       }
     } finally {
       setGalLoading(false);
+    }
+  };
+
+  const runLiveVideoSearch = async (qStr?: string, nextPage = 1, append = false) => {
+    const q = (qStr ?? lvQuery).trim() || 'Space';
+    setLvQuery(q);
+    setLvLoading(true);
+    try {
+      const res = await window.behvio.wallpaper.searchLiveVideos(q, nextPage);
+      const list = res.ok ? res.items : [];
+      if (!append) {
+        setLvItems(list);
+        setLvPage(1);
+        if (list.length === 0) onNotify('Bu aramada canlı video bulunamadı, başka bir kelime dene.', 'info');
+        return;
+      }
+      const seenV = new Set(lvItemsRef.current.map((x) => x.videoUrl));
+      const freshV = list.filter((m) => !seenV.has(m.videoUrl));
+      const added = freshV.length;
+      if (added > 0) {
+        setLvItems((prev) => [...prev, ...freshV]);
+        setLvPage(nextPage);
+        onNotify(`Sayfa ${nextPage}: ${added} yeni canlı video eklendi.`, 'success');
+      } else {
+        onNotify('Bu aramada tüm canlı videoların sonuna ulaşıldı.', 'info');
+      }
+    } finally {
+      setLvLoading(false);
+    }
+  };
+
+  const handleApplyRemoteVideo = async (videoUrl: string, title: string) => {
+    setApplyingId(videoUrl);
+    try {
+      const res = await window.behvio.wallpaper.applyRemoteVideo(videoUrl, title, targetDisplay);
+      setState(res.state);
+      onNotify(res.message, res.ok ? 'success' : 'error');
+    } finally {
+      setApplyingId(null);
+    }
+  };
+
+  const handleApplyShader = async (shaderId: string, title: string) => {
+    setApplyingId(`shader_${shaderId}`);
+    try {
+      const res = await window.behvio.wallpaper.applyShader(shaderId, title, targetDisplay);
+      setState(res.state);
+      onNotify(res.message, res.ok ? 'success' : 'error');
+    } finally {
+      setApplyingId(null);
     }
   };
 
@@ -417,6 +517,142 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ onNotify }) =>
         </div>
       ) : (
         <>
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'community', label: `Topluluk Paketi (${items.length})` },
+                { id: 'online', label: 'Çevrimiçi Canlı Video Ara (Sınırsız HD)' },
+                { id: 'shader', label: `60 FPS Canlı GPU Sahneleri (${SHADER_SCENES.length})` },
+              ] as const
+            ).map((s) => (
+              <button
+                key={s.id}
+                onClick={() => {
+                  setLiveSub(s.id);
+                  if (s.id === 'online' && lvItems.length === 0) runLiveVideoSearch('Space', 1, false);
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-[11px] font-black border transition cursor-pointer ${
+                  liveSub === s.id
+                    ? 'bg-fuchsia-500/25 border-fuchsia-400/60 text-white'
+                    : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          {liveSub === 'shader' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+              {SHADER_SCENES.map((sc) => (
+                <div
+                  key={sc.id}
+                  className="glass-card rounded-2xl overflow-hidden border border-white/[0.08] hover:border-fuchsia-400/45 transition flex flex-col"
+                >
+                  <div className="relative aspect-video" style={{ background: sc.preview }}>
+                    <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded bg-black/70 text-fuchsia-200 border border-white/10">
+                      60 FPS • Anında
+                    </span>
+                  </div>
+                  <div className="p-3 flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-white truncate">{sc.title}</div>
+                    <button
+                      onClick={() => handleApplyShader(sc.id, sc.title)}
+                      disabled={applyingId === `shader_${sc.id}`}
+                      className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-black bg-gradient-to-r from-fuchsia-600 to-violet-600 text-white cursor-pointer disabled:opacity-50"
+                    >
+                      {applyingId === `shader_${sc.id}` ? 'Uygulanıyor' : 'Uygula'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : liveSub === 'online' ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-1.5">
+                {LIVE_VIDEO_CHIPS.map((c) => (
+                  <button
+                    key={c.query}
+                    onClick={() => runLiveVideoSearch(c.query, 1, false)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      lvQuery.toLowerCase() === c.query.toLowerCase()
+                        ? 'bg-fuchsia-500/25 border-fuchsia-400/60 text-white'
+                        : 'bg-white/[0.04] border-white/[0.08] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={lvQuery}
+                  onChange={(e) => setLvQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && runLiveVideoSearch(lvQuery, 1, false)}
+                  placeholder="Canlı video ara (Space, Ocean, Fire, Turkey, Istanbul, Nature...)"
+                  className="flex-1 px-4 py-2.5 rounded-xl text-xs bg-[#0a0e18] border border-white/10 text-white focus:outline-none focus:border-fuchsia-500/60"
+                />
+                <button
+                  onClick={() => runLiveVideoSearch(lvQuery, 1, false)}
+                  disabled={lvLoading}
+                  className="px-5 py-2.5 rounded-xl text-xs font-black bg-fuchsia-600 hover:bg-fuchsia-500 text-white cursor-pointer disabled:opacity-50"
+                >
+                  {lvLoading ? 'Aranıyor...' : 'Ara'}
+                </button>
+              </div>
+              {lvLoading && lvItems.length === 0 ? (
+                <div className="glass-card rounded-2xl p-12 flex flex-col items-center justify-center gap-3 text-slate-400">
+                  <Loader2 className="w-7 h-7 animate-spin text-fuchsia-400" />
+                  <span className="text-xs font-semibold">Canlı videolar yükleniyor...</span>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                    {lvItems.map((v) => (
+                      <div
+                        key={v.videoUrl}
+                        className="glass-card rounded-2xl overflow-hidden border border-white/[0.08] hover:border-fuchsia-400/45 transition flex flex-col"
+                      >
+                        <div className="relative aspect-video bg-[#070a12]">
+                          {v.thumbUrl ? (
+                            <img src={v.thumbUrl} alt={v.title} loading="lazy" className="w-full h-full object-cover" />
+                          ) : (
+                            <video src={v.videoUrl} muted preload="metadata" className="w-full h-full object-cover" />
+                          )}
+                          <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-0.5 rounded bg-black/70 text-fuchsia-200 border border-white/10">
+                            {v.resolution}
+                          </span>
+                        </div>
+                        <div className="p-3 flex items-center justify-between gap-2">
+                          <div className="text-xs font-bold text-white truncate" title={v.title}>{v.title}</div>
+                          <button
+                            onClick={() => handleApplyRemoteVideo(v.videoUrl, v.title)}
+                            disabled={applyingId === v.videoUrl}
+                            className="shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-black bg-gradient-to-r from-fuchsia-600 to-violet-600 text-white cursor-pointer disabled:opacity-50"
+                          >
+                            {applyingId === v.videoUrl ? 'İniyor' : 'Uygula'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {lvItems.length > 0 && (
+                    <div className="flex justify-center pt-2">
+                      <button
+                        onClick={() => runLiveVideoSearch(lvQuery, lvPage + 1, true)}
+                        disabled={lvLoading}
+                        className="px-6 py-2.5 rounded-xl text-xs font-black bg-fuchsia-600/25 hover:bg-fuchsia-600/40 border border-fuchsia-400/40 text-fuchsia-200 cursor-pointer disabled:opacity-50"
+                      >
+                        {lvLoading ? 'Yükleniyor...' : `Daha Fazla Canlı Video Yükle (Sayfa ${lvPage + 1})`}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+        <>
           <div className="space-y-3">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -527,6 +763,8 @@ export const WallpaperStudio: React.FC<WallpaperStudioProps> = ({ onNotify }) =>
                 </div>
               )}
             </>
+          )}
+        </>
           )}
         </>
       )}
