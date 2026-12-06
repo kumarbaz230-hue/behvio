@@ -68,6 +68,7 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
   const [signalOnline, setSignalOnline] = useState(false);
   const [connState, setConnState] = useState<'idle' | 'connecting' | 'connected'>('idle');
   const [role, setRole] = useState<'none' | 'host' | 'viewer'>('none');
+  const [controlActive, setControlActive] = useState(true);
 
   const wsRef = useRef<WebSocket | null>(null);
   const pingRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -336,7 +337,7 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
   };
 
   const sendControl = (line: string) => {
-    if (dcRef.current?.readyState === 'open') {
+    if (controlActive && dcRef.current?.readyState === 'open') {
       dcRef.current.send(line);
     }
   };
@@ -480,14 +481,26 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
         <div className="glass-card rounded-2xl p-3 space-y-2 border border-cyan-500/30">
           <div className="flex items-center justify-between px-1">
             <span className="text-xs font-black text-cyan-300">
-              Behvio Uzaktan Bağlantı • {connState === 'connected' ? 'Canlı 60 FPS Kontrol Aktif' : 'Bağlanıyor...'}
+              Behvio Uzaktan Bağlantı • {connState === 'connected' ? 'Canlı 60 FPS • Uzak Fare & Klavye Kontrolü Aktif' : 'Bağlanıyor...'}
             </span>
-            <button
-              onClick={() => videoRef.current?.requestFullscreen?.()}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-white/15 text-white cursor-pointer"
-            >
-              <Maximize2 className="w-3.5 h-3.5" /> Tam Ekran
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setControlActive((c) => !c)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  controlActive
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : 'bg-white/5 border-white/10 text-slate-400'
+                }`}
+              >
+                {controlActive ? 'Fare/Klavye Kontrolü: AÇIK' : 'Sadece İzle'}
+              </button>
+              <button
+                onClick={() => videoRef.current?.requestFullscreen?.()}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-white/15 text-white cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" /> Tam Ekran
+              </button>
+            </div>
           </div>
           <video
             ref={videoRef}
@@ -495,7 +508,10 @@ export const BehvioRemotePanel: React.FC<BehvioRemotePanelProps> = ({ onNotify }
             playsInline
             tabIndex={0}
             onMouseMove={handleVideoMouseMove}
-            onMouseDown={(e) => sendControl(`MD|${e.button}`)}
+            onMouseDown={(e) => {
+              e.currentTarget.focus();
+              sendControl(`MD|${e.button}`);
+            }}
             onMouseUp={(e) => sendControl(`MU|${e.button}`)}
             onWheel={(e) => sendControl(`W|${e.deltaY > 0 ? -120 : 120}`)}
             onKeyDown={(e) => {

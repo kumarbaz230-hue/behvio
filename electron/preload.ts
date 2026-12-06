@@ -169,11 +169,14 @@ const behvioApi = {
   wallpaper: {
     fetchCommunity: (force = false) => ipcRenderer.invoke('wallpaper:fetchCommunity', force),
     getState: () => ipcRenderer.invoke('wallpaper:getState'),
-    applyCommunity: (item: unknown) => ipcRenderer.invoke('wallpaper:applyCommunity', item),
-    pickLocal: () => ipcRenderer.invoke('wallpaper:pickLocal'),
+    applyCommunity: (item: unknown, targetDisplayId: number | 'all' = 'all') =>
+      ipcRenderer.invoke('wallpaper:applyCommunity', item, targetDisplayId),
+    pickLocal: (targetDisplayId: number | 'all' = 'all') =>
+      ipcRenderer.invoke('wallpaper:pickLocal', targetDisplayId),
     setSettings: (opts: { muted?: boolean; autoPauseOnGame?: boolean }) =>
       ipcRenderer.invoke('wallpaper:setSettings', opts),
-    stop: () => ipcRenderer.invoke('wallpaper:stop'),
+    stop: (targetDisplayId: number | 'all' = 'all') =>
+      ipcRenderer.invoke('wallpaper:stop', targetDisplayId),
     listDisplays: () => ipcRenderer.invoke('wallpaper:listDisplays'),
     searchWallhaven: (query: string, page = 1, sorting = 'relevance') =>
       ipcRenderer.invoke('wallpaper:searchWallhaven', query, page, sorting),

@@ -10,7 +10,7 @@ const RAW_BASE = 'https://raw.githubusercontent.com/Taiizor/Store/develop';
 const INDEX_CACHE_FILE = getCacheDir('wallpapers', 'store_index.json');
 const ACTIVE_STATE_FILE = getStateDir('active_wallpaper.json');
 
-let wpWindows: BrowserWindow[] = [];
+const wpWindows = new Map<number, BrowserWindow>();
 let pauseTimer: ReturnType<typeof setInterval> | null = null;
 let isPausedByGame = false;
 let currentState: WallpaperState = loadSavedState();
@@ -70,9 +70,10 @@ function saveState(st: WallpaperState) {
 }
 
 export function getWallpaperState(): WallpaperState {
+  const anyActive = Array.from(wpWindows.values()).some((w) => !w.isDestroyed());
   return {
     ...currentState,
-    active: wpWindows.some((w) => !w.isDestroyed()),
+    active: anyActive,
     pausedByGame: isPausedByGame,
   };
 }
@@ -281,7 +282,7 @@ async function attachWindowToDesktop(
 function startPauseMonitor() {
   if (pauseTimer) clearInterval(pauseTimer);
   pauseTimer = setInterval(async () => {
-    if (wpWindows.length === 0 || !currentState.autoPauseOnGame) return;
+    if (wpWindows.size === 0 || !currentState.autoPauseOnGame) return;
     try {
       const out = await runPowerShellUtf8(
         `
@@ -317,7 +318,7 @@ function startPauseMonitor() {
       const shouldPause = out.trim() === 'FULL';
       if (shouldPause !== isPausedByGame) {
         isPausedByGame = shouldPause;
-        for (const w of wpWindows) {
+        for (const w of wpWindows.values()) {
           if (!w.isDestroyed()) {
             await w.webContents
               .executeJavaScript(`window.__behvioPause?.(${shouldPause ? 'true' : 'false'})`)
@@ -334,16 +335,30 @@ function startPauseMonitor() {
 async function launchWallpaperWindow(
   title: string,
   sourcePath: string,
-  kind: 'video' | 'gif' | 'web'
+  kind: 'video' | 'gif' | 'web',
+  targetDisplayId: number | 'all' = 'all'
 ): Promise<void> {
-  stopWallpaper();
-  const displays = screen.getAllDisplays();
+  const allDisplays = screen.getAllDisplays();
+  const targetDisplays =
+    targetDisplayId === 'all'
+      ? allDisplays
+      : allDisplays.filter((d) => d.id === targetDisplayId);
+  const chosenDisplays = targetDisplays.length > 0 ? targetDisplays : [screen.getPrimaryDisplay()];
+
   const playerHtml = ensurePlayerHtml();
   const fileUrl = sourcePath.startsWith('http')
     ? sourcePath
     : `file:///${sourcePath.replace(/\\/g, '/')}`;
 
-  for (const disp of displays) {
+  for (const disp of chosenDisplays) {
+    const existing = wpWindows.get(disp.id);
+    if (existing && !existing.isDestroyed()) {
+      try {
+        existing.destroy();
+      } catch {}
+    }
+    wpWindows.delete(disp.id);
+
     const win = new BrowserWindow({
       x: disp.bounds.x,
       y: disp.bounds.y,
@@ -378,12 +393,12 @@ async function launchWallpaperWindow(
     win.setIgnoreMouseEvents(true);
     await attachWindowToDesktop(win, disp);
     win.showInactive();
-    wpWindows.push(win);
+    wpWindows.set(disp.id, win);
   }
 
   currentState = {
     ...currentState,
-    active: wpWindows.length > 0,
+    active: wpWindows.size > 0,
     title,
     sourcePath,
     kind,
@@ -394,7 +409,8 @@ async function launchWallpaperWindow(
 }
 
 export async function applyCommunityWallpaper(
-  item: CommunityWallpaperItem
+  item: CommunityWallpaperItem,
+  targetDisplayId: number | 'all' = 'all'
 ): Promise<{ ok: boolean; message: string; state: WallpaperState }> {
   try {
     const infoRes = await net.fetch(`${item.baseUrl}/SucroseInfo.json`, {
@@ -416,7 +432,6 @@ export async function applyCommunityWallpaper(
     }
 
     if (!sourceFile) {
-      // Fallback to live preview gif if SucroseInfo missing
       const safeDir = getCacheDir('wallpapers', item.id.replace(/[^a-zA-Z0-9_-]/g, '_'));
       fs.mkdirSync(safeDir, { recursive: true });
       const localGif = path.join(safeDir, 'preview.gif');
@@ -425,16 +440,16 @@ export async function applyCommunityWallpaper(
         if (!gRes.ok) throw new Error('Duvar kağıdı dosyası indirilemedi');
         fs.writeFileSync(localGif, Buffer.from(await gRes.arrayBuffer()));
       }
-      await launchWallpaperWindow(title, localGif, 'gif');
-      return { ok: true, message: `${title} masaüstüne uygulandı!`, state: getWallpaperState() };
+      await launchWallpaperWindow(title, localGif, 'gif', targetDisplayId);
+      return { ok: true, message: `${title} seçili ekrana uygulandı!`, state: getWallpaperState() };
     }
 
     if (sucroseType === 0 || sucroseType === 1 || /^https?:\/\//i.test(sourceFile)) {
       const webUrl = /^https?:\/\//i.test(sourceFile)
         ? sourceFile
         : `${item.baseUrl}/${encodeGitPath(sourceFile)}`;
-      await launchWallpaperWindow(title, webUrl, 'web');
-      return { ok: true, message: `${title} (Web / İnteraktif) masaüstüne uygulandı!`, state: getWallpaperState() };
+      await launchWallpaperWindow(title, webUrl, 'web', targetDisplayId);
+      return { ok: true, message: `${title} seçili ekrana uygulandı!`, state: getWallpaperState() };
     }
 
     const safeDir = getCacheDir('wallpapers', item.id.replace(/[^a-zA-Z0-9_-]/g, '_'));
@@ -452,8 +467,8 @@ export async function applyCommunityWallpaper(
 
     const ext = path.extname(localFile).toLowerCase();
     const kind: 'video' | 'gif' = ext === '.gif' ? 'gif' : 'video';
-    await launchWallpaperWindow(title, localFile, kind);
-    return { ok: true, message: `${title} masaüstüne uygulandı!`, state: getWallpaperState() };
+    await launchWallpaperWindow(title, localFile, kind, targetDisplayId);
+    return { ok: true, message: `${title} seçili ekrana uygulandı!`, state: getWallpaperState() };
   } catch (err) {
     return {
       ok: false,
@@ -464,7 +479,8 @@ export async function applyCommunityWallpaper(
 }
 
 export async function pickAndApplyLocalWallpaper(
-  parentWin: BrowserWindow | null
+  parentWin: BrowserWindow | null,
+  targetDisplayId: number | 'all' = 'all'
 ): Promise<{ ok: boolean; message: string; state: WallpaperState }> {
   const res = await dialog.showOpenDialog(parentWin || (undefined as unknown as BrowserWindow), {
     title: 'Canlı Duvar Kağıdı Seç (MP4 / WebM / GIF / HTML)',
@@ -481,8 +497,8 @@ export async function pickAndApplyLocalWallpaper(
   const kind: 'video' | 'gif' | 'web' =
     ext === '.gif' ? 'gif' : ext === '.html' || ext === '.htm' ? 'web' : 'video';
   const title = path.basename(chosen);
-  await launchWallpaperWindow(title, chosen, kind);
-  return { ok: true, message: `${title} masaüstüne uygulandı!`, state: getWallpaperState() };
+  await launchWallpaperWindow(title, chosen, kind, targetDisplayId);
+  return { ok: true, message: `${title} seçili ekrana uygulandı!`, state: getWallpaperState() };
 }
 
 export async function setWallpaperSettings(opts: {
@@ -491,7 +507,7 @@ export async function setWallpaperSettings(opts: {
 }): Promise<WallpaperState> {
   if (typeof opts.muted === 'boolean') {
     currentState.muted = opts.muted;
-    for (const w of wpWindows) {
+    for (const w of wpWindows.values()) {
       if (!w.isDestroyed()) {
         await w.webContents
           .executeJavaScript(`window.__behvioSetMuted?.(${opts.muted ? 'true' : 'false'})`)
@@ -624,23 +640,31 @@ export async function applyStaticWallpaper(
   }
 }
 
-export function stopWallpaper(): WallpaperState {
-  if (pauseTimer) {
-    clearInterval(pauseTimer);
-    pauseTimer = null;
-  }
-  isPausedByGame = false;
-  for (const w of wpWindows) {
-    if (!w.isDestroyed()) {
-      try {
-        w.destroy();
-      } catch {
-        // ignore
+export function stopWallpaper(targetDisplayId: number | 'all' = 'all'): WallpaperState {
+  if (targetDisplayId === 'all') {
+    if (pauseTimer) {
+      clearInterval(pauseTimer);
+      pauseTimer = null;
+    }
+    isPausedByGame = false;
+    for (const w of wpWindows.values()) {
+      if (!w.isDestroyed()) {
+        try {
+          w.destroy();
+        } catch {}
       }
     }
+    wpWindows.clear();
+  } else {
+    const w = wpWindows.get(targetDisplayId);
+    if (w && !w.isDestroyed()) {
+      try {
+        w.destroy();
+      } catch {}
+    }
+    wpWindows.delete(targetDisplayId);
   }
-  wpWindows = [];
-  currentState = { ...currentState, active: false, pausedByGame: false };
+  currentState = { ...currentState, active: wpWindows.size > 0, pausedByGame: false };
   saveState(currentState);
   return getWallpaperState();
 }

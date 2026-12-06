@@ -740,10 +740,16 @@ ipcMain.handle('wallpaper:fetchCommunity', async (_e, force = false) =>
   fetchCommunityWallpapers(force)
 );
 ipcMain.handle('wallpaper:getState', async () => getWallpaperState());
-ipcMain.handle('wallpaper:applyCommunity', async (_e, item) => applyCommunityWallpaper(item));
-ipcMain.handle('wallpaper:pickLocal', async () => pickAndApplyLocalWallpaper(mainWindow));
+ipcMain.handle('wallpaper:applyCommunity', async (_e, item, targetDisplayId: number | 'all' = 'all') =>
+  applyCommunityWallpaper(item, targetDisplayId)
+);
+ipcMain.handle('wallpaper:pickLocal', async (_e, targetDisplayId: number | 'all' = 'all') =>
+  pickAndApplyLocalWallpaper(mainWindow, targetDisplayId)
+);
 ipcMain.handle('wallpaper:setSettings', async (_e, opts) => setWallpaperSettings(opts));
-ipcMain.handle('wallpaper:stop', async () => stopWallpaper());
+ipcMain.handle('wallpaper:stop', async (_e, targetDisplayId: number | 'all' = 'all') =>
+  stopWallpaper(targetDisplayId)
+);
 ipcMain.handle('wallpaper:listDisplays', async () => listWallpaperDisplays());
 ipcMain.handle(
   'wallpaper:searchWallhaven',

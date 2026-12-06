@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import net from 'net';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import dns from 'dns/promises';
 import { app, BrowserWindow, dialog } from 'electron';
@@ -639,37 +639,59 @@ export async function enableDpiBypass(
     };
   }
 
-  const exeEsc = exePath.replace(/'/g, "''");
-  const dirEsc = netDir.replace(/'/g, "''");
+  // Clean up any stale/disabled WinDivert service before launching directly via Node spawn
+  await runPowerShellUtf8(
+    `
+    $ErrorActionPreference = 'SilentlyContinue'
+    Get-Process -Name 'behvio-netshield','goodbyedpi' | Stop-Process -Force
+    sc.exe stop WinDivert1.4 2>&1 | Out-Null
+    sc.exe config WinDivert1.4 start= demand 2>&1 | Out-Null
+    sc.exe delete WinDivert1.4 2>&1 | Out-Null
+    sc.exe stop WinDivert 2>&1 | Out-Null
+    sc.exe delete WinDivert 2>&1 | Out-Null
+  `,
+    6000
+  ).catch(() => {});
 
-  const directLaunch = `
-    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    try {
-      $args = @('-5','--dns-addr','77.88.8.8','--dns-port','1253','--dnsv6-addr','2a02:6b8::feed:0ff','--dnsv6-port','1253')
-      if ($isAdmin) {
-        Start-Process -FilePath '${exeEsc}' -WorkingDirectory '${dirEsc}' -ArgumentList $args -WindowStyle Hidden
-      } else {
-        Start-Process -FilePath '${exeEsc}' -WorkingDirectory '${dirEsc}' -ArgumentList $args -Verb RunAs -WindowStyle Hidden
-      }
-      Start-Sleep -Milliseconds 300
-      Write-Output 'LAUNCHED'
-    } catch {
-      Write-Output 'CANCELLED'
-    }
-  `;
+  // Launch exact 2_any_country_dnsredir.cmd arguments directly via Node spawn (zero PowerShell $args bug!)
+  const dpiArgs = [
+    '-5',
+    '--dns-addr',
+    '77.88.8.8',
+    '--dns-port',
+    '1253',
+    '--dnsv6-addr',
+    '2a02:6b8::feed:0ff',
+    '--dnsv6-port',
+    '1253',
+  ];
 
-  await runPowerShellUtf8(directLaunch, 15000);
+  try {
+    const child = spawn(exePath, dpiArgs, {
+      cwd: netDir,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+  } catch {
+    // fallback below
+  }
+
+  await new Promise((r) => setTimeout(r, 450));
+  await execFileAsync('ipconfig.exe', ['/flushdns'], { windowsHide: true, timeout: 4000 }).catch(() => {});
+
   const alive = await isNetShieldRunningFast();
   if (alive) {
     return {
       ok: true,
-      message: 'Behvio NetShield aktif! Filtresiz bağlantı arka planda çalışıyor.',
+      message: 'Behvio NetShield aktif! Discord ve kısıtlı siteler için filtresiz bağlantı çalışıyor.',
     };
   }
 
   return {
     ok: false,
-    message: 'Behvio NetShield başlatılamadı — Windows yönetici (UAC) onayını kabul etmelisin.',
+    message: 'Behvio NetShield başlatılamadı — Behvio’yu yönetici olarak çalıştırdığından emin ol.',
   };
 }
 

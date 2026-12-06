@@ -557,11 +557,14 @@ export interface BehvioBridge {
     }>;
     getState: () => Promise<WallpaperState>;
     applyCommunity: (
-      item: CommunityWallpaperItem
+      item: CommunityWallpaperItem,
+      targetDisplayId?: number | 'all'
     ) => Promise<{ ok: boolean; message: string; state: WallpaperState }>;
-    pickLocal: () => Promise<{ ok: boolean; message: string; state: WallpaperState }>;
+    pickLocal: (
+      targetDisplayId?: number | 'all'
+    ) => Promise<{ ok: boolean; message: string; state: WallpaperState }>;
     setSettings: (opts: { muted?: boolean; autoPauseOnGame?: boolean }) => Promise<WallpaperState>;
-    stop: () => Promise<WallpaperState>;
+    stop: (targetDisplayId?: number | 'all') => Promise<WallpaperState>;
     listDisplays: () => Promise<
       Array<{ id: number; label: string; width: number; height: number; isPrimary: boolean }>
     >;

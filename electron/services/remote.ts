@@ -71,8 +71,10 @@ function ensureInputProcess(): ChildProcess | null {
         $sw = [BehvioRemoteInput]::GetSystemMetrics(0)
         $sh = [BehvioRemoteInput]::GetSystemMetrics(1)
         if ($cmd -eq 'M') {
-          $x = [int]([double]$parts[1] * $sw)
-          $y = [int]([double]$parts[2] * $sh)
+          $nx = [double]::Parse($parts[1], [System.Globalization.CultureInfo]::InvariantCulture)
+          $ny = [double]::Parse($parts[2], [System.Globalization.CultureInfo]::InvariantCulture)
+          $x = [int]($nx * $sw)
+          $y = [int]($ny * $sh)
           [BehvioRemoteInput]::SetCursorPos($x, $y) | Out-Null
         } elseif ($cmd -eq 'MD') {
           $btn = $parts[1]
