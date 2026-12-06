@@ -534,6 +534,7 @@ export interface BehvioBridge {
       dnsOk: boolean;
       discordOk: boolean;
       discordApiOk: boolean;
+      discordGatewayOk: boolean;
       httpsOk: boolean;
       latencyMs: number | null;
       summary: string;

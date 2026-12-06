@@ -239,7 +239,7 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
       const res =
         isCurrentlyActive && !forceEnable
           ? await window.behvio.network.disableDpiBypass(status?.interfaceAlias || '')
-          : await window.behvio.network.enableDpiBypass(status?.interfaceAlias || '', dpiMode);
+          : await window.behvio.network.enableDpiBypass(status?.interfaceAlias || '', 'mode1');
       onNotify(res.message, res.ok ? 'success' : 'error');
       const refreshed = await window.behvio.network.getStatus();
       setStatus(refreshed);
@@ -691,37 +691,6 @@ export const NetworkRadar: React.FC<NetworkRadarProps> = ({ t, lang, onNotify })
                     ru: 'ВЫКЛ',
                   })}
             </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['mode1', 'Mod 1: Standart (-5 + DNS)'],
-                ['mode2', 'Mod 2: Katı ISS (-5 + TTL 3)'],
-                ['mode3', 'Mod 3: Alternatif (-9 + DNS)'],
-              ] as const
-            ).map(([mId, mLbl]) => (
-              <button
-                key={mId}
-                onClick={() => setDpiMode(mId)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                  dpiMode === mId
-                    ? 'bg-violet-500/25 border-violet-400/60 text-white'
-                    : 'bg-white/[0.04] border-white/[0.08] text-slate-400 hover:text-white'
-                }`}
-              >
-                {mLbl}
-              </button>
-            ))}
-            {dpiActive && (
-              <button
-                onClick={() => handleToggleDpi(true)}
-                disabled={togglingDpi}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-black bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/40 text-cyan-200 cursor-pointer"
-              >
-                Seçili Modla Yenile
-              </button>
-            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

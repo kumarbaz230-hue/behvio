@@ -629,6 +629,7 @@ export interface NetShieldDiagnostics {
   dnsOk: boolean;
   discordOk: boolean;
   discordApiOk: boolean;
+  discordGatewayOk: boolean;
   httpsOk: boolean;
   latencyMs: number | null;
   summary: string;
@@ -650,7 +651,7 @@ async function probeHttps(url: string, timeoutMs = 3500): Promise<{ ok: boolean;
 }
 
 export async function runNetShieldDiagnostics(): Promise<NetShieldDiagnostics> {
-  const [svcOut, drvOut, procRunning, dnsOk, discordProbe, apiProbe, httpsProbe] = await Promise.all([
+  const [svcOut, drvOut, procRunning, dnsOk, discordProbe, apiProbe, gwProbe, httpsProbe] = await Promise.all([
     execFileAsync('sc.exe', ['query', 'GoodbyeDPI'], { windowsHide: true, timeout: 3000 })
       .then((r) => r.stdout)
       .catch(() => 'NOT_INSTALLED'),
@@ -666,6 +667,7 @@ export async function runNetShieldDiagnostics(): Promise<NetShieldDiagnostics> {
     ),
     probeHttps('https://discord.com', 3500),
     probeHttps('https://discord.com/api/v10/gateway', 3500),
+    probeHttps('https://gateway.discord.gg', 3500),
     probeHttps('https://www.google.com', 3000),
   ]);
 
@@ -678,12 +680,12 @@ export async function runNetShieldDiagnostics(): Promise<NetShieldDiagnostics> {
 
   const serviceState = parseState(svcOut);
   const driverState = parseState(drvOut);
-  const summary =
-    discordProbe.ok && apiProbe.ok
-      ? `Discord ve API erişilebilir (${apiProbe.ms} ms).`
-      : procRunning
-      ? 'NetShield çalışıyor ancak Discord hâlâ engelleniyor — Mod 2 veya Mod 3 deneyin.'
-      : 'NetShield kapalı veya Discord erişimi engelli.';
+  const allDiscordOk = discordProbe.ok && apiProbe.ok && gwProbe.ok;
+  const summary = allDiscordOk
+    ? `Discord Web, API ve Gateway erişilebilir (${apiProbe.ms} ms).`
+    : procRunning
+    ? 'NetShield çalışıyor ancak Discord bağlantısı doğrulanamadı.'
+    : 'NetShield kapalı veya Discord erişimi engelli.';
 
   return {
     serviceState,
@@ -692,6 +694,7 @@ export async function runNetShieldDiagnostics(): Promise<NetShieldDiagnostics> {
     dnsOk,
     discordOk: discordProbe.ok,
     discordApiOk: apiProbe.ok,
+    discordGatewayOk: gwProbe.ok,
     httpsOk: httpsProbe.ok,
     latencyMs: apiProbe.ok ? apiProbe.ms : null,
     summary,
